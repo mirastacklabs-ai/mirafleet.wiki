@@ -1,4 +1,4 @@
-> Generated from `docs/` at 267d7fd. Edit the source in the repository, not this page.
+> Generated from `docs/` at 824ce81. Edit the source in the repository, not this page.
 
 # 4. Flows
 
@@ -6,7 +6,7 @@
 
 - The exact order of events when central starts, when a runner joins, and when a runner connects.
 - How an operator registers with the rotating code, and why two operators can use one code.
-- Every check an `action.run` passes on its way from `alice`'s laptop to `db-1`'s guard, and both
+- Every check an `action.run` passes on its way from `durga`'s laptop to `db-1`'s guard, and both
   audit rows it leaves behind.
 - What happens to work that is already running when a runner or an operator is revoked, and why the
   two revokes use opposite orders.
@@ -21,8 +21,11 @@
   work (idle and absolute expiry, survival across a restart, the generation check), how a revoke
   click reaches the same code as the CLI, how `reset-admin` recovers a lost password and why a
   join token is shown once (flows 24 to 29).
+- How a **host-mode** workspace is opened and reattached, how `bash` keeps its full output and is
+  paged, how a background job runs, how a credential travels from `credential set` to `git push`
+  and is rotated, and how a restarted runner re-adopts its sessions and jobs (flows 30 to 36).
 
-[Chapter 3](03-Architecture) showed the parts. This chapter shows them moving: twenty-nine flows,
+[Chapter 3](03-Architecture) showed the parts. This chapter shows them moving: thirty-six flows,
 each following one thing that really happens in mirafleet, from the command someone types to the
 rows that end up in the database. Every flow starts with a one-sentence summary, then a diagram and
 a numbered explanation that names the functions involved, so you can open the code and follow
@@ -38,11 +41,11 @@ dead" mark), **step** (one 60-second window of the registration code).
 
 | Name | Meaning in this chapter |
 |---|---|
-| `central.example.com:2222` | Acme's central. Data dir `/var/lib/mirafleet/central`. |
+| `central.example.com:2222` | MIRASTACK LABS' central. Data dir `/var/lib/mirafleet/central`. |
 | `dev`, `prod` | Fleets. `prod` is created with `-confirm` (a guarded fleet). |
 | `build-1` (in `dev`), `db-1` (in `prod`) | Runners. |
-| `alice`, `bob` | Operators. |
-| Dana | The admin: she has a shell on the central host and runs as the same user as central. |
+| `durga`, `kalyan` | Operators. |
+| aarvee | The admin: has a shell on the central host and runs as the same user as central. |
 
 All the admin commands below (`mirafleet central fleet create ...` and friends) are clients of the
 running central: each one connects to `<data>/admin.sock`, sends one request, prints the answer and
@@ -57,7 +60,7 @@ server that listens for everyone else.
 
 ```mermaid
 sequenceDiagram
-  participant Admin as Dana's shell
+  participant Admin as aarvee's shell
   participant main as cmd/mirafleet
   participant keys as keys
   participant sqlite as sqlite.DB
@@ -134,7 +137,7 @@ in-memory registry, so a `revoke` sent to one would never kick a runner connecte
 
 ## 2. Creating a fleet and a join token
 
-**In one sentence:** Dana asks the running central, over its local admin socket, to create the
+**In one sentence:** aarvee asks the running central, over its local admin socket, to create the
 `prod` fleet (guarded) and a join token, and central records both with an audit row.
 
 First the fleet:
@@ -229,19 +232,19 @@ password hashing, minus the slow hash: the secret is random and long, so a fast 
 **In one sentence:** a runner turns a one-time token into an enrolled but not yet trusted runner,
 refusing to talk to any central whose host key does not match the hash inside the token.
 
-Here Dana joins `build-1` to the `dev` fleet.
+Here aarvee joins `build-1` to the `dev` fleet.
 
 ![Runner join: token, enroll connection, host-key pinning, pending, approve](diagrams/runner-join.svg)
 
 *Look at where the host-key pin is checked: during the SSH handshake, before the token is sent.*
 
-1. Dana runs `token create` on central. It prints `mfj1.ID.SECRET.HASH` once (HASH pins central).
-2. Dana hands the token to the build-1 host by any channel, never through central.
+1. aarvee runs `token create` on central. It prints `mfj1.ID.SECRET.HASH` once (HASH pins central).
+2. aarvee hands the token to the build-1 host by any channel, never through central.
 3. `runner join` dials `:2222` as user `enroll`. A host key not matching HASH is refused (no TOFU).
 4. It sends one `join@mirafleet` frame: token, runner name, labels.
 5. `Store.Enroll`, one transaction: look up by ID, constant-time compare, check stale, insert.
 6. Status is `pending` (`active` only if the token auto-approves). The enroll connection closes.
-7. Dana runs `runner approve dev/build-1`: status becomes `active`.
+7. aarvee runs `runner approve dev/build-1`: status becomes `active`.
 8. The runner reconnects as user `runner` with its own key and sends heartbeats.
 
 ### In detail
@@ -445,7 +448,7 @@ registration, not reused from login.*
 
 ## 5. Approve, disable, enable
 
-**In one sentence:** Dana changes a runner's stored status, and central updates the live session to
+**In one sentence:** aarvee changes a runner's stored status, and central updates the live session to
 match, in that order.
 
 All four lifecycle operations (`approve`, `disable`, `enable`, `revoke`) go through one function,
@@ -518,25 +521,25 @@ sequenceDiagram
 
 ## 6. An operator registers with the rotating code
 
-**In one sentence:** `alice` and `bob` get access with a short-lived code that Dana reads off
-central, without Dana ever handling their keys.
+**In one sentence:** `durga` and `kalyan` get access with a short-lived code that aarvee reads off
+central, without aarvee ever handling their keys.
 
 ![Operator registration: rotating 60 s code, HMAC, two operators in one window](diagrams/operator-register.svg)
 
 *Look at the clock: the code changes every 60 seconds, and any number of operators can use the
 current one.*
 
-1. Central keeps a 32-byte secret in SQLite, never logged. Only Dana (the admin) can read codes.
+1. Central keeps a 32-byte secret in SQLite, never logged. Only aarvee (the admin) can read codes.
 2. Each 60 s window `s` (unix seconds / 60) has its own code: base32(HMAC-SHA256(secret, s)) + HASH.
-3. alice runs `mcp login` with the code Dana gave her. Central recomputes this window's code and compares.
-4. bob uses the same code in the same window and is accepted too. Codes are not single-use.
+3. durga runs `mcp login` with the code aarvee gave durga. Central recomputes this window's code and compares.
+4. kalyan uses the same code in the same window and is accepted too. Codes are not single-use.
 5. The window ends. The next window `s+1` has a brand-new code.
-6. bob tries the old code in the next window: refused, with the same error as any wrong code.
+6. kalyan tries the old code in the next window: refused, with the same error as any wrong code.
 7. HASH is central's host-key hash, so the code also pins central: no TOFU at first login.
 
 ### In detail
 
-First Dana shows the code:
+First aarvee shows the code:
 
 ```mermaid
 sequenceDiagram
@@ -554,11 +557,11 @@ sequenceDiagram
 
 *Look at the audit message: it records who showed a code and when, never the code itself.*
 
-Then Dana tells alice the code out of band (chat or voice, within the window), and alice registers:
+Then aarvee tells durga the code out of band (chat or voice, within the window), and durga registers:
 
 ```mermaid
 sequenceDiagram
-  participant mcpLogin as mcpLogin (alice)
+  participant mcpLogin as mcpLogin (durga)
   participant apiclient as apiclient.Register
   participant Server as central.Server (serveEnroll)
   participant Service as service.Service
@@ -575,7 +578,7 @@ sequenceDiagram
   Service->>sqlite: RegisterOperator(name, key, audit)
   sqlite-->>Service: operator active (created or idempotent)
   Service-->>mcpLogin: {operator, status: active}
-  mcpLogin->>mcpLogin: pinHost, SaveContexts (current = alice)
+  mcpLogin->>mcpLogin: pinHost, SaveContexts (current = durga)
 ```
 
 *Look at the `VerifyCode` message: the code is derived and checked by central itself, so there is
@@ -588,9 +591,9 @@ no clock to keep in sync with the laptop.*
    step)) + `.` + the host-key hash, plus `SecondsLeft` and central's host-key fingerprint. Showing a
    code is **audited** (`operator.code`: who, when) and the audit write happens first: if it fails,
    the code is **not** returned. The code itself is never put in the audit row.
-2. Dana passes the code to `alice` in any way she likes (chat, voice). A leaked code is
+2. aarvee passes the code to `durga` in any way they like (chat, voice). A leaked code is
    useless once its 60-second window ends.
-3. **`mcpLogin`** on Alice's laptop (`mirafleet mcp login central.example.com:2222 -name alice -code -`)
+3. **`mcpLogin`** on Durga's laptop (`mirafleet mcp login central.example.com:2222 -name durga -code -`)
    requires `-code -`, validates the address and name, refuses on Windows (the key loader fails
    closed there), reads the code from stdin, creates the config dir (`opconf.EnsureDir`, `0700`) and
    generates `operator_ed25519` if it is missing (key comment = the name).
@@ -603,7 +606,7 @@ no clock to keep in sync with the laptop.*
 6. **`tokens.VerifyCode(secret, now, body)`** recomputes the code for the *current* step and compares it
    in constant time. Previous and future steps are refused, so the window is exactly the 60 seconds
    of the step. Verification has no side effects, so **the same code verifies any number of times** in
-   its step. That is deliberate: `alice` and `bob` can both register with the code shown at 10:03:12, as
+   its step. That is deliberate: `durga` and `kalyan` can both register with the code shown at 10:03:12, as
    long as they both arrive before 10:04:00. Anything wrong (malformed, wrong host, wrong step, secret
    missing) returns the identical `errRegisterRefused` ("registration refused"), with the real
    reason in central's log.
@@ -614,10 +617,10 @@ no clock to keep in sync with the laptop.*
    repeat registration is never invisible. Conflicts: the key belongs to a revoked operator, or to a
    runner (a key may be a runner's or an operator's, never both, checked inside the transaction), or
    the name is held by a different active operator, or the key is registered under another name.
-8. **No approval step.** Only Dana, on the central host, can read the code, so having it *is* the
+8. **No approval step.** Only aarvee, on the central host, can read the code, so having it *is* the
    approval. There is no pending operator state.
 9. Back on the laptop, `pinHost` writes central's verified key into `known_hosts` (replacing any
-   older line for the same address) and `SaveContexts` records `alice -> central.example.com:2222`
+   older line for the same address) and `SaveContexts` records `durga -> central.example.com:2222`
    as the current context. Later calls (`mcp api ...`) use `apiclient.KnownHosts`, so the pin from
    registration protects every future connection.
 10. `central operator rotate-secret` replaces the secret (`PutSetting`, audited), which invalidates
@@ -638,7 +641,7 @@ given to a new key.*
 
 ## 7. `action.run`, end to end
 
-**In one sentence:** alice asks `db-1` in `prod` to tail its logs, and the request crosses every
+**In one sentence:** durga asks `db-1` in `prod` to tail its logs, and the request crosses every
 layer and every check, leaving two audit rows on central and two lines on the runner. This is the
 most important flow in the system.
 
@@ -647,7 +650,7 @@ most important flow in the system.
 *Look at the two audit rows: one written before anything runs (`start`), one after (`ok` or a
 failure outcome), both with the same `request_id`.*
 
-1. alice's agent calls `action.run` (`prod/db-1`, `tail-logs`, `lines=200`) through `mirafleet mcp`.
+1. durga's agent calls `action.run` (`prod/db-1`, `tail-logs`, `lines=200`) through `mirafleet mcp`.
 2. `mcp` sends one frame (4-byte length + JSON) on an `api@` channel. The operator method table routes it.
 3. `service.RunAction` checks policy, fleet mode, confirm "prod" (guarded fleet's name), runner active.
 4. The audit row "start" is written first. If that fails, nothing runs (fail closed).
@@ -659,7 +662,7 @@ failure outcome), both with the same `request_id`.*
 
 ### In detail
 
-The command, from alice's laptop. The diagram above shows it as an agent's call; the MCP tool
+The command, from durga's laptop. The diagram above shows it as an agent's call; the MCP tool
 `run_action` makes this same `action.run` request (flows 19 and 23 show the MCP side), and
 `mcp api` is the hand-typed way to send it. The `"confirm":"prod"` is required because `prod` is a
 guarded fleet:
@@ -672,7 +675,7 @@ Part 1: connect and authenticate.
 
 ```mermaid
 sequenceDiagram
-  participant mcpAPI as mcpAPI (alice)
+  participant mcpAPI as mcpAPI (durga)
   participant Client as apiclient.Client
   participant Server as central.Server
   participant serveOperator as serveOperator
@@ -681,11 +684,11 @@ sequenceDiagram
   mcpAPI->>Client: Dial(addr, user operator, key, KnownHosts)
   Client->>Server: SSH handshake (host key pinned, ed25519 only)
   Server->>Server: hsLimiter, HandshakeTimeout, KeyAuth (operator, not revoked)
-  Server->>serveOperator: dispatch (principal operator alice)
+  Server->>serveOperator: dispatch (principal operator durga)
   serveOperator->>sqlite: GetOperatorByID, TouchOperator (still active?)
 ```
 
-*Look at the last message: even after login, central re-checks that alice is still active.*
+*Look at the last message: even after login, central re-checks that durga is still active.*
 
 Part 2: from the channel to the "start" audit row.
 
@@ -762,8 +765,8 @@ keys as cheaply as possible.
 | 6 | Operator is *still* active | `serveOperator`: `GetOperatorByID` after `OperatorConns.add` (closes the add-after-kick window) | Connection closed |
 #### B. Protocol shape (gates 7 to 11)
 
-The connection is trusted as "alice", but the bytes she sends are not: are they the right kind of
-channel, the right size, valid JSON, and a method her kind of caller may use?
+The connection is trusted as "durga", but the bytes durga sends are not: are they the right kind of
+channel, the right size, valid JSON, and a method that kind of caller may use?
 
 | # | Gate | Where | If it fails |
 |---|---|---|---|
@@ -800,7 +803,7 @@ central cannot change.
 
 **Why is a missing `confirm` `bad_request` but a policy failure `forbidden`?** `forbidden` means
 "you, as a caller, may not do this at all", which is a statement about who is asking. A missing or
-wrong `confirm` is different: alice is allowed to run actions, but this particular request is
+wrong `confirm` is different: durga is allowed to run actions, but this particular request is
 incomplete for a guarded fleet, which is a statement about the request. The caller can fix it by
 resending with `"confirm":"prod"`. (Both are audited, so a script that keeps forgetting is visible.)
 
@@ -830,7 +833,7 @@ resending with `"confirm":"prod"`. (Both are audited, so a script that keeps for
    precondition holds.
 8. **Start audit row** (gate 19). `RunAction` generates a 128-bit random `request_id`
    (`newRequestID`) and writes an `AuditEvent` with source `api`, actor kind `operator`, actor
-   `alice`, remote address, fleet `prod`, runner `db-1`, subject `tail-logs`, action `action.run`,
+   `durga`, remote address, fleet `prod`, runner `db-1`, subject `tail-logs`, action `action.run`,
    params `{lines: 200}` and outcome `start`. If the database cannot take this row, the action does
    not run: *no row, no exec*. Without that rule a database outage would turn into unaudited
    commands.
@@ -892,8 +895,8 @@ resending with `"confirm":"prod"`. (Both are audited, so a script that keeps for
 
 | id | action | actor | fleet/runner | subject | params | outcome | exit_code | request_id |
 |---|---|---|---|---|---|---|---|---|
-| 1041 | `action.run` | `operator` `alice` (source `api`) | `prod` / `db-1` | `tail-logs` | `{"lines":"200"}` | `start` | none | `9f1c…e07a` |
-| 1042 | `action.run` | `operator` `alice` (source `api`) | `prod` / `db-1` | `tail-logs` | none | `ok` | `0` | `9f1c…e07a` (same) |
+| 1041 | `action.run` | `operator` `durga` (source `api`) | `prod` / `db-1` | `tail-logs` | `{"lines":"200"}` | `start` | none | `9f1c…e07a` |
+| 1042 | `action.run` | `operator` `durga` (source `api`) | `prod` / `db-1` | `tail-logs` | none | `ok` | `0` | `9f1c…e07a` (same) |
 
 Rows 1041 and 1042 are not adjacent in a busy system, but `request_id` ties them together. The table is
 append-only: triggers abort any update or delete. The runner's `audit.jsonl` holds the matching pair
@@ -907,7 +910,7 @@ learned how it ended".
 
 ## 8. Revoking a runner while an action is in flight
 
-**In one sentence:** Dana revokes `dev/build-1` at the moment alice's `restart-service` is running
+**In one sentence:** aarvee revokes `dev/build-1` at the moment durga's `restart-service` is running
 on it, and the revoke must be immediate and must not leave a running process behind.
 
 ![Revoke: tombstone, kick, in-flight cancel, commit, reconnect refused](diagrams/revoke.svg)
@@ -915,7 +918,7 @@ on it, and the revoke must be immediate and must not leave a running process beh
 *Look at the order: tombstone first, kick second, commit third. At no moment can the runner
 slip back in.*
 
-1. Dana runs `central runner revoke dev/build-1`. The CLI sends `runner.lifecycle` (op `revoke`) over the admin socket.
+1. aarvee runs `central runner revoke dev/build-1`. The CLI sends `runner.lifecycle` (op `revoke`) over the admin socket.
 2. Tombstone: build-1's id goes into the registry, so no new session can slip in during the commit.
 3. Kick: the session context is cancelled and the runner's SSH connection is closed.
 4. In-flight action cancelled: the runner kills the process group; the outcome row says `cancelled`.
@@ -931,7 +934,7 @@ sequenceDiagram
   participant Service as service.Service
   participant Registry as registry.Registry
   participant Conn as runner SSH connection
-  participant RunAction as RunAction (alice's call)
+  participant RunAction as RunAction (durga's call)
   participant sqlite as sqlite.DB
 
   Note over RunAction,Registry: Registry.Exec is blocked reading the exec channel
@@ -984,8 +987,8 @@ channel on the runner, and the closed connection. Any one is enough.*
    `execOn` returns. `Exec` notices that the *caller's* context is fine but the *session's* is not, and
    returns `context.Cause(sess.ctx)`, the `*KickError`.
 5. **`RunAction`** recognises the `KickError` (`errors.As`) and writes the outcome row
-   `cancelled` with the message "runner revoked", then returns `unavailable: runner revoked` to Alice.
-   Her tool sees why it stopped.
+   `cancelled` with the message "runner revoked", then returns `unavailable: runner revoked` to Durga.
+   Durga's tool sees why it stopped.
 6. **On the runner**, the connection drop ends `session`; its deferred `cancel()` cancels the context
    that every `serveExec` derives from. Also, the closed channel ends the goroutine copying
    `io.Copy(io.Discard, ch)`, which cancels the action. `exec.Cmd.Cancel` calls `killTree`:
@@ -1014,10 +1017,10 @@ channel on the runner, and the closed connection. Any one is enough.*
 
 ## 9. Revoking an operator
 
-**In one sentence:** Dana revokes `bob` while he has a long action running, and central commits the
-change first and only then cuts his connections.
+**In one sentence:** aarvee revokes `kalyan` while kalyan has a long action running, and central commits the
+change first and only then cuts kalyan's connections.
 
-She runs `mirafleet central operator revoke bob`.
+aarvee runs `mirafleet central operator revoke kalyan`.
 
 ```mermaid
 sequenceDiagram
@@ -1025,11 +1028,11 @@ sequenceDiagram
   participant Service as service.Service
   participant sqlite as sqlite.DB
   participant OperatorConns as central.OperatorConns
-  participant serveOperator as serveOperator (bob's connection)
+  participant serveOperator as serveOperator (kalyan's connection)
   participant RunAction as RunAction
   participant Registry as registry.Registry
 
-  adminCLI->>Service: operator.revoke {name: bob} (Dana)
+  adminCLI->>Service: operator.revoke {name: kalyan} (aarvee)
   Service->>sqlite: RevokeOperator(name, now, audit operator.revoke)
   sqlite-->>Service: operator (status revoked), committed
   Service->>OperatorConns: KickOperator(id, "operator revoked")
@@ -1038,7 +1041,7 @@ sequenceDiagram
   serveOperator->>RunAction: request ctx cancelled
   RunAction->>Registry: Exec ctx cancelled -> channel closed, runner kills process
   RunAction->>sqlite: RecordAudit (outcome cancelled, "request cancelled")
-  Note over adminCLI,Registry: Bob reconnects: KeyAuth sees status revoked, denied
+  Note over adminCLI,Registry: Kalyan reconnects: KeyAuth sees status revoked, denied
 ```
 
 *Look at the order: commit first, kick second. A revoked key can never authenticate again.*
@@ -1049,18 +1052,18 @@ sequenceDiagram
    a set of live `ssh.ServerConn` per operator id; `KickOperator` copies the set under the lock and
    closes the connections **after releasing the lock**.
 3. Closing the connection ends `sconn.Wait()` in `serveOperator`, which cancels the connection
-   context. Every `serveAPIChannel` and every `RunAction` derived from it is cancelled. For Bob's
+   context. Every `serveAPIChannel` and every `RunAction` derived from it is cancelled. For Kalyan's
    running action, `Registry.Exec`'s context ends, the exec channel closes, and the runner kills the
    process group, exactly as in flow 8, step 6.
 4. The outcome row says `cancelled`, message "request cancelled" (not "runner revoked": the runner
    is fine, the *caller* is gone).
-5. **The race.** Bob could authenticate *just before* the commit, and `OperatorConns.add` could run
+5. **The race.** Kalyan could authenticate *just before* the commit, and `OperatorConns.add` could run
    *after* the kick. Then the kick would find nothing to close. That is why `serveOperator` re-reads
    the operator by id right after `add` and closes the connection if it is no longer active. Revoke
    commits before it kicks, so either the kick or this check catches every connection.
-6. After revoke, `KeyAuth.Authenticate` (user `operator`) returns `ErrDenied` for Bob's key. If he
+6. After revoke, `KeyAuth.Authenticate` (user `operator`) returns `ErrDenied` for Kalyan's key. If kalyan
    registers again with the same key, the store answers `conflict` (the key belongs to a revoked
-   operator). A new key under the name `bob` is allowed, because the unique index on names covers only
+   operator). A new key under the name `kalyan` is allowed, because the unique index on names covers only
    non-revoked operators.
 
 > **Why the orders differ**
@@ -1204,7 +1207,7 @@ sequenceDiagram
 
 Flows 12 to 18 are the workspace-mode story (new in M3). Here the cast is `dev` (a workspace fleet, not
 guarded), its runner `build-1` (started with `-workspace /etc/mirafleet/workspace.yaml`,
-`concurrent: 2`, containerd executor), and alice and bob. Dana created the fleet earlier:
+`concurrent: 2`, containerd executor), and durga and kalyan. aarvee created the fleet earlier:
 
 ```
 mirafleet central fleet create dev -mode workspace \
@@ -1223,7 +1226,7 @@ of a call to its outcome row.
 
 ## 12. Open a workspace
 
-**In one sentence:** alice's agent asks for a workspace on `dev`; central checks the rules,
+**In one sentence:** durga's agent asks for a workspace on `dev`; central checks the rules,
 picks the runner with the most free slots, writes a `start` audit row and a reserved
 (`opening`) database row, asks the runner to create the container, and then marks the row
 `open`.
@@ -1233,10 +1236,10 @@ picks the runner with the most free slots, writes a `start` audit row and a rese
 *Look at the order: the slot is reserved in the database before the runner is asked to build
 anything, so two simultaneous opens can never over-fill a runner.*
 
-1. alice's agent calls `workspace.open` (fleet `dev`, session `s1`) through `mirafleet mcp`.
+1. durga's agent calls `workspace.open` (fleet `dev`, session `s1`) through `mirafleet mcp`.
 2. The `api@` frame reaches `service.OpenWorkspace`: active operator, workspace-mode fleet, image on
    the allowlist, `confirm` on a guarded fleet, valid session id.
-3. Sticky reuse: a live workspace for (alice, `dev`, `s1`) is returned with `reused:true`. If its
+3. Sticky reuse: a live workspace for (durga, `dev`, `s1`) is returned with `reused:true`. If its
    runner is offline the answer is `unavailable`; a fresh workspace is never created elsewhere.
 4. Placement: active, online runners whose executor, trusted labels and image patterns fit, with
    free slots (heartbeat slots minus live rows). The most free slots wins, random tie-break.
@@ -1252,7 +1255,7 @@ The same flow as a sequence diagram, with the function names:
 
 ```mermaid
 sequenceDiagram
-  participant Op as alice (mcp api)
+  participant Op as durga (mcp api)
   participant Svc as service.OpenWorkspace
   participant DB as sqlite.DB
   participant Reg as registry.Registry
@@ -1260,7 +1263,7 @@ sequenceDiagram
   participant Ex as ctrd.Executor
 
   Op->>Svc: workspace.open {fleet dev, session s1}
-  Svc->>DB: GetFleet, GetFleetWorkspace, live rows of alice
+  Svc->>DB: GetFleet, GetFleetWorkspace, live rows of durga
   Svc->>Svc: sticky? per-operator cap? image allowed? candidates()
   Svc->>DB: ReserveWorkspace (row opening + start audit row), one transaction
   Svc->>Reg: Workspace(create, spec)
@@ -1283,10 +1286,10 @@ sequenceDiagram
    fleet's allowlist (`WorkspaceConfig.ImageAllowed`: exact references, `repo:*` or
    `repo@sha256:*`), or the call fails with `bad_request`. Without this check an agent could ask for
    any image from the internet, including one built to attack the host.
-3. **Sticky session.** Central lists alice's live workspaces. If one with the same fleet and
+3. **Sticky session.** Central lists durga's live workspaces. If one with the same fleet and
    session is `open`, `reuse` returns it with `reused: true` and writes a `reused` audit row.
    If its runner is offline the answer is `unavailable`: central **never** silently makes a fresh
-   workspace, because alice's files are on that runner. If the existing row is still `opening`,
+   workspace, because durga's files are on that runner. If the existing row is still `opening`,
    the answer is `conflict` ("workspace is still opening").
 4. **Per-operator cap.** An operator may hold at most 8 live workspaces (the service setting
    `DefaultMaxWorkspacesPerOperator`), or the call fails with `conflict`. Without it, one runaway
@@ -1318,7 +1321,7 @@ sequenceDiagram
 
 ## 13. `workspace.exec`, end to end
 
-**In one sentence:** alice's agent runs `go test ./...` inside her workspace; the command runs in the
+**In one sentence:** durga's agent runs `go test ./...` inside their workspace; the command runs in the
 container, the result comes back as one buffered answer, and two audit rows record exactly what
 ran.
 
@@ -1327,7 +1330,7 @@ ran.
 *Look at the two rows again: `start` is written before the runner is asked, the outcome after,
 and both carry the same `request_id` and the workspace id.*
 
-1. alice's agent calls `workspace.exec` (argv `go test ./...`) through `mirafleet mcp`.
+1. durga's agent calls `workspace.exec` (argv `go test ./...`) through `mirafleet mcp`.
 2. One `api@` frame arrives; the method table routes it to `service.ExecWorkspace`.
 3. Operator, ownership (`not_found` for others), state `open`, argv, cwd, env (denylist), confirm and
    timeout are checked; then the `start` audit row is written FIRST. No row, no exec.
@@ -1338,13 +1341,13 @@ and both carry the same `request_id` and the workspace id.*
 6. The command runs inside the container as an unprivileged user, with no shell. Output is captured
    head and tail, trimmed to the budget; timeout or cancel sends SIGKILL.
 7. The runner writes one result frame: exit code, stdout, stderr, `truncated`, `timed_out`.
-8. Central writes the `outcome` audit row (same `request_id`) and replies to alice.
+8. Central writes the `outcome` audit row (same `request_id`) and replies to durga.
 
 The same flow as a sequence diagram:
 
 ```mermaid
 sequenceDiagram
-  participant Op as alice (mcp api)
+  participant Op as durga (mcp api)
   participant Svc as service.ExecWorkspace
   participant DB as sqlite.DB
   participant Run as build-1 (runWS)
@@ -1366,8 +1369,8 @@ sequenceDiagram
 ```
 
 1. **Find the workspace and its owner.** `Service.wsTarget` loads the row by `ws_id`. It must
-   exist, be owned by the caller, and be `open`. For anyone else (bob, for instance) the answer
-   is the same `not_found` as for an id that does not exist, so bob cannot even learn that the
+   exist, be owned by the caller, and be `open`. For anyone else (kalyan, for instance) the answer
+   is the same `not_found` as for an id that does not exist, so kalyan cannot even learn that the
    workspace is there.
 2. **Validate the input.** `argv` is an array, at most 256 elements and 32 KiB, no NUL bytes.
    There is **no shell string** on the wire, so the audit log shows exactly what ran. `cwd` is
@@ -1399,7 +1402,7 @@ sequenceDiagram
 10. **Audit `outcome`.** Central writes the second row with the same `request_id`, the exit code,
     duration and an outcome of `ok`, `error`, `cancelled` or `timeout`, and returns
     `{exit_code, stdout, stderr, truncated, timed_out, duration_ms, request_id}`.
-11. **Cancel.** If alice's channel closes (or central shuts down, or her operator key is
+11. **Cancel.** If durga's channel closes (or central shuts down, or their operator key is
     revoked), the context is cancelled, the channel to the runner closes, and the executor kills the
     exec. One caveat: a daemonised child that double-forks can outlive an exec timeout, until the
     workspace is destroyed. The pids and memory limits bound the damage.
@@ -1418,7 +1421,7 @@ bigger size limit (or files would travel in tiny 48 KiB chunks). Instead a reque
 
 ```mermaid
 sequenceDiagram
-  participant Op as alice (mcp api -in FILE)
+  participant Op as durga (mcp api -in FILE)
   participant Srv as central api@ channel
   participant Svc as service.WriteWorkspaceFile
   participant Run as build-1
@@ -1471,7 +1474,7 @@ sequenceDiagram
    `fstat` that it is a regular file (a FIFO or a device would hang the runner), and replies with
    a result frame followed by the raw bytes.
 4. Central **buffers** the bytes (at most 1 MiB), checks that their count matches the runner's
-   `length`, and only then sends alice the JSON result (`size`, `offset`, `length`, `mode`, `eof`)
+   `length`, and only then sends durga the JSON result (`size`, `offset`, `length`, `mode`, `eof`)
    followed by one body frame. A runner that lies about the length therefore sends nothing at all.
 5. The outcome row records the path and the byte count.
 
@@ -1487,7 +1490,7 @@ and the container and directory are deleted.
 
 ```mermaid
 sequenceDiagram
-  participant Op as alice
+  participant Op as durga
   participant Svc as service.CloseWorkspace
   participant DB as sqlite.DB
   participant Run as build-1
@@ -1603,11 +1606,11 @@ their own transaction with their own audit row, with the reaper as a backstop.
 
 ## MCP flows (M5)
 
-Flows 19 to 23 are the orchestrator story (new in M5): what happens on alice's laptop between
-her harness and central. Chapter 3 draws the [packages](03-Architecture#operator-side);
-chapter 2 explains [MCP](02-Background#210-mcp-and-harnesses). The cast: alice runs Claude
+Flows 19 to 23 are the orchestrator story (new in M5): what happens on durga's laptop between
+their harness and central. Chapter 3 draws the [packages](03-Architecture#operator-side);
+chapter 2 explains [MCP](02-Background#210-mcp-and-harnesses). The cast: durga runs Claude
 Code with the mirafleet plugin in a project that has a `.mirafleet.yaml` saying `fleet: dev`,
-and her `contexts.yaml` has one context, `acme`, pointing at `central.example.com:2222`. A
+and durga's `contexts.yaml` has one context, `mirastack`, pointing at `central.example.com:2222`. A
 **session** is still the client-chosen name from flow 12; here the client is Claude Code, so the
 session is `cc:` plus Claude Code's own session id.
 
@@ -1626,7 +1629,7 @@ done their work, so the model never sees more than the cap.*
 
 1. Claude Code (the harness) sends `tools/call` `exec` with `command: "go test ./..."` as one JSON line on the stdin of `mirafleet mcp`.
 2. `mcpserver` decodes the arguments strictly: unknown, duplicate or mis-cased names are refused before any handler runs.
-3. `orch` resolves context, fleet and session, and finds or opens alice's workspace. Its guard lets only operator methods through.
+3. `orch` resolves context, fleet and session, and finds or opens durga's workspace. Its guard lets only operator methods through.
 4. One `api@` frame, method `workspace.exec`, goes to central over the pinned SSH connection.
 5. Central runs its checks, writes the `start` audit row and sends `workspace@` to the runner (flow 13).
 6. The runner runs the command in the container; exit code, stdout and stderr come back (1 MiB at most).
@@ -1666,7 +1669,7 @@ sequenceDiagram
    obviously bad request never costs a network round trip. `stdin` is text, at most 1 MiB.
 3. **Resolve the target.** `Orch.Resolve` picks the context and fleet in this order: the tool
    argument, then the `-context`/`-fleet` flags, then `.mirafleet.yaml`, then the context's
-   `default_fleet`. For alice that is `acme` and `dev` (source "project file"). A guarded fleet
+   `default_fleet`. For durga that is `mirastack` and `dev` (source "project file"). A guarded fleet
    that came from a default (the project file or `default_fleet`) is refused: it must be named
    explicitly (flow 23). Every result carries a `where` object naming the context and fleet and
    where each came from, because a cloned repository's `.mirafleet.yaml` can steer unqualified
@@ -1712,7 +1715,7 @@ session id, not a secret.*
 1. Claude Code starts session `abc` and runs the SessionStart hook. The hook reads `session_id` from its stdin and makes no network call.
 2. The hook writes `cc:abc` to a handoff file in the state directory, keyed by the parent PID (Claude Code) and the project directory. The file is mode 0600 in a 0700 directory.
 3. `mirafleet mcp`, another child of the same Claude Code process, re-reads the file at every workspace open.
-4. `workspace.open` carries session `cc:abc`; central opens alice's workspace or returns the one she already has.
+4. `workspace.open` carries session `cc:abc`; central opens durga's workspace or returns the one durga already has.
 5. Claude Code exits. Nothing is closed: the workspace stays `open` and the 24 h idle TTL reaps it later.
 6. `claude --resume`: same session id, new PIDs. The hook runs again and rewrites the file for the new PID.
 7. The server reads `cc:abc` again and central answers `reused: true`: same container, same files.
@@ -1766,7 +1769,7 @@ the workspace alone; central's reaper deletes it later if nobody comes back.
    opens a *new* workspace, which takes another slot. The old one waits for the reaper.
 5. Flow 16's reaper moves a workspace to `closing` when it has been idle for the fleet's
    `idle_ttl` (default 24 h) and destroys it. The integration test `TestM5Done` shows the whole
-   chain: close alice's stdin, `Serve` returns within 5 seconds, the row is still `open`; a new
+   chain: close durga's stdin, `Serve` returns within 5 seconds, the row is still `open`; a new
    server with a new random session gets the other runner (`concurrent: 1`); a third gets
    `unavailable` (no slot free); advance the injected clock past the idle TTL and the reaper closes
    the first row.
@@ -1810,18 +1813,18 @@ question from the harness.
    and the call proceeds.)
 2. `Orch` sends `action.run`. Central refuses: `bad_request`, "fleet requires confirm to equal the
    fleet name", and writes a `denied` audit row (flow 7).
-3. `mcpserver` (`guardedRewrite`) replaces central's text with: "fleet `prod` in context `acme`
+3. `mcpserver` (`guardedRewrite`) replaces central's text with: "fleet `prod` in context `mirastack`
    (...) is guarded. Ask the user. Only after the user explicitly agrees, repeat the call with
    `confirm` set to the fleet name." The model is told to stop and ask.
-4. alice reads the model's question and agrees. The model repeats the call with
+4. durga reads the model's question and agrees. The model repeats the call with
    `confirm: "prod"`.
 5. **PreToolUse hook.** Before the harness runs the tool, Claude Code runs the plugin's hook with
    the tool call as JSON on stdin. The hook sees `confirm` is set and prints a decision of `ask`
    with a reason built from sanitised, clipped fields: `Guarded fleet "prod": run_action tail-logs
-   on db-1`. Claude Code shows that to alice as a permission prompt, whatever its permission mode
+   on db-1`. Claude Code shows that to durga as a permission prompt, whatever its permission mode
    is (this is checked in the smoke test; see the note below). The hook can only ever say `ask`,
    never `allow`.
-6. alice approves. `mcpserver` passes `confirm` **verbatim**: it is never filled from config,
+6. durga approves. `mcpserver` passes `confirm` **verbatim**: it is never filled from config,
    never cached, never defaulted.
 7. Central checks `confirm == "prod"`, writes the `start` audit row, and flow 7 continues.
 
@@ -1847,7 +1850,7 @@ because central refuses without `confirm`; it only changes who sees the question
 
 ## GUI flows (M4)
 
-Flows 24 to 29 are the admin GUI story. The cast: Dana, the admin, runs central on
+Flows 24 to 29 are the admin GUI story. The cast: aarvee, the admin, runs central on
 `central.example.com`. The GUI listens on `https://central.example.com:8443`. Chapter 3 explains
 [where the GUI fits](03-Architecture#the-admin-gui-m4), chapter 2
 [the web basics](02-Background#212-web-basics-for-the-admin-gui) and chapter 5
@@ -1860,12 +1863,12 @@ token) is never written to a log or to an audit row.
 ## 24. First-start setup of the GUI
 
 **In one sentence:** the first time central starts without a GUI admin it makes a one-time setup
-token and leaves it in a file only Dana can read; Dana pastes it into `/setup` to create the
-admin account and her first session.
+token and leaves it in a file only aarvee can read; aarvee pastes it into `/setup` to create the
+admin account and aarvee's first session.
 
 ![First-start GUI setup: token file, /setup, first session](diagrams/gui-setup.svg)
 
-*Follow the setup token from central's start to the file, then to Dana's browser and the first
+*Follow the setup token from central's start to the file, then to aarvee's browser and the first
 session.*
 
 1. Central starts (`startGUI` in `cmd/mirafleet/central_gui_linux.go` calls `Server.PrepareSetup`).
@@ -1875,12 +1878,12 @@ session.*
 2. The GUI writes the token to `<data>/gui/setup-token` (mode `0600`, created with `O_EXCL`
    through `os.Root`). The log names the file and the URL, **never the token**: journald is often
    readable by other users.
-3. Dana, who has a shell on the central host, runs `cat /var/lib/mirafleet/central/gui/setup-token`.
-   She opens `https://central.example.com:8443`. Every page except `/setup`, the static files and
-   the error pages answers with a redirect to `/setup`, so there is nothing else to see. Her browser
-   warns about the self-signed certificate; she compares the fingerprint with the one central
-   logged (the setup page repeats it next to the token field) before she continues.
-4. She sends the token, a username (`dana`) and a password twice. The form carries a CSRF token
+3. aarvee, who has a shell on the central host, runs `cat /var/lib/mirafleet/central/gui/setup-token`.
+   aarvee opens `https://central.example.com:8443`. Every page except `/setup`, the static files and
+   the error pages answers with a redirect to `/setup`, so there is nothing else to see. The browser
+   warns about the self-signed certificate; aarvee compares the fingerprint with the one central
+   logged (the setup page repeats it next to the token field) before continuing.
+4. aarvee sends the token, a username (`aarvee`) and a password twice. The form carries a CSRF token
    that matches the short-lived `__Host-mf_pre` cookie (there is no session yet). `/setup` has its
    own per-IP rate limit, and Argon2id hashing is limited to two at a time.
 5. `service.CompleteGUISetup` runs in **one transaction** (`store.CompleteGUISetup`): the setup row
@@ -1894,9 +1897,9 @@ session.*
    `404`.
 
 **Why this is safe from the LAN.** Central listens on all interfaces by default, so anyone on the
-network can open `/setup` before Dana does. They still cannot do anything: the token has 256 bits,
+network can open `/setup` before aarvee does. They still cannot do anything: the token has 256 bits,
 so guessing is hopeless; no endpoint creates or reveals a token, so they cannot take it or block
-Dana; and before setup the pages show no data. The one real risk is a man in the middle on the
+aarvee; and before setup the pages show no data. The one real risk is a man in the middle on the
 very first visit (self-signed certificate), which is why the fingerprint check matters and why
 the guide recommends doing the first visit through `ssh -L 8443:127.0.0.1:8443`
 ([section 5.12](05-Security#512-attacking-the-gui)). If the token expires, central makes a new
@@ -1906,12 +1909,12 @@ one at its next start.
 
 ## 25. Login and the first request after it
 
-**In one sentence:** Dana types a username and password; if they are right, central starts a
+**In one sentence:** aarvee types a username and password; if they are right, central starts a
 session and sets a cookie that proves it on every later request.
 
 ```mermaid
 sequenceDiagram
-  participant B as Dana's browser
+  participant B as aarvee's browser
   participant G as gui.Server
   participant S as service.Service
   participant DB as sqlite.DB
@@ -1927,7 +1930,7 @@ sequenceDiagram
   B->>G: GET / with cookie
   G->>S: GUIAuthenticate(token)
   S->>DB: look up hash, check expiry and generation
-  S-->>G: Principal admin dana, source gui
+  S-->>G: Principal admin aarvee, source gui
 ```
 
 1. `GET /login` passes the **Host allowlist** (any other `Host` gets `421`), gets the security
@@ -1936,7 +1939,7 @@ sequenceDiagram
    attempts per minute per client address (IPv6 by /64). After 10 failures in a row the address
    is locked out for 15 minutes (`429` with `Retry-After`, and one `gui.lockout` audit row). More
    than 100 failures in 10 minutes slows login for everyone to one attempt per 5 seconds, but
-   never locks the account: with only one admin, a lockout would let any attacker shut Dana out.
+   never locks the account: with only one admin, a lockout would let any attacker shut aarvee out.
 3. The handler takes one of two hash slots (a third waiter waits up to 5 s, then gets `503`) and
    calls `service.GUILogin`. For an unknown username the service still burns a dummy Argon2id
    hash, and a wrong password and an unknown user return the same error, so timing and message
@@ -1949,13 +1952,13 @@ sequenceDiagram
    audited, so an attacker cannot fill the audit table.
 6. Every later request runs `requireAdmin`, which calls `service.GUIAuthenticate`: one indexed
    read joining the session to the active admin. The result is a principal
-   `auth.GUIAdmin("dana", <peer ip:port>)` with kind `admin`.
+   `auth.GUIAdmin("aarvee", <peer ip:port>)` with kind `admin`.
 
 ---
 
 ## 26. A revoke from the Runners screen
 
-**In one sentence:** Dana clicks Revoke on `dev/build-1`; the GUI checks the request, then runs
+**In one sentence:** aarvee clicks Revoke on `dev/build-1`; the GUI checks the request, then runs
 exactly the code path that `mirafleet central runner revoke dev/build-1` runs.
 
 ![A runner revoke from the GUI: the gates, then Service.Lifecycle and the audit row](diagrams/gui-revoke.svg)
@@ -1963,9 +1966,9 @@ exactly the code path that `mirafleet central runner revoke dev/build-1` runs.
 *Count the gates before the service call; the last half is the same as the CLI revoke in
 [flow 8](#8-revoking-a-runner-while-an-action-is-in-flight).*
 
-1. On `/runners`, Dana clicks Revoke. `GET /runners/dev/build-1/revoke` shows a page explaining
+1. On `/runners`, aarvee clicks Revoke. `GET /runners/dev/build-1/revoke` shows a page explaining
    the effect (connection closed, in-flight work cancelled, workspaces closed, the key never
-   enrols again) and asking her to type `dev/build-1`. She does, and submits
+   enrols again) and asking aarvee to type `dev/build-1`. aarvee does, and submits
    `POST /runners/dev/build-1/revoke`.
 2. Middleware (`Server.buildHandler`): the `Host` must be allowed (`421`), no more than 32
    requests are in flight (`503`), and the body must be an urlencoded form under 64 KiB (`415`,
@@ -1981,7 +1984,7 @@ exactly the code path that `mirafleet central runner revoke dev/build-1` runs.
 6. From here it is the same as the CLI: `service.lifecycle` authorises (policy plus the direct
    admin check), the tombstone goes up, `Registry.Kick` closes `build-1`'s connection, in-flight
    work is cancelled, workspaces cascade to `closing`, and the status change and the audit row
-   (`runner.revoke`, `source=gui`, actor `dana`) commit in one transaction. The GUI answers `303`
+   (`runner.revoke`, `source=gui`, actor `aarvee`) commit in one transaction. The GUI answers `303`
    back to the page and shows a one-time "revoked" flash message ([flow 8](#8-revoking-a-runner-while-an-action-is-in-flight) has the details).
 
 If the runner was changed by someone else a moment earlier (`conflict`), the page says so and
@@ -2003,12 +2006,12 @@ password change or a `reset-admin`, or deleted by hand; a central restart does n
    every 10 s through htmx) are registered as **passive** and never touch the row, so a tab left
    open cannot keep a session alive.
 3. **Restart.** Sessions are rows in SQLite (`gui_sessions`), not memory. When central restarts,
-   Dana's cookie still works, because the expiry arithmetic uses stored timestamps.
+   aarvee's cookie still works, because the expiry arithmetic uses stored timestamps.
 4. **Generation.** Each admin has a `generation` number, copied into every session at login. A
    password change bumps it, deletes every other session in the same transaction and re-issues
    the current session under a new token. Any row whose generation differs from the admin's is
-   dead on its next request. A stolen cookie therefore dies the moment Dana changes her password.
-   The Account screen also lists sessions (created, last active, address, browser) so she can sign
+   dead on its next request. A stolen cookie therefore dies the moment aarvee changes the password.
+   The Account screen also lists sessions (created, last active, address, browser) so aarvee can sign
    out one or all others (`gui.session_revoke`).
 5. **Housekeeping.** `PurgeGUISessions` deletes expired and dead rows at GUI start and every
    10 minutes. It is not audited: it is housekeeping.
@@ -2017,10 +2020,10 @@ password change or a `reset-admin`, or deleted by hand; a central restart does n
 
 ## 28. Recovery with `central gui reset-admin`
 
-**In one sentence:** Dana forgot the GUI password; because she can still log in to the central
-host as the user that runs central, she asks central for a fresh setup token.
+**In one sentence:** aarvee forgot the GUI password; because aarvee can still log in to the central
+host as the user that runs central, aarvee asks central for a fresh setup token.
 
-1. On the central host she runs `mirafleet central gui reset-admin`. The CLI sends the admin
+1. On the central host aarvee runs `mirafleet central gui reset-admin`. The CLI sends the admin
    method `gui.reset_admin` over the admin socket (never the network; the GUI itself cannot do
    this).
 2. `service.ResetGUIAdmin` (admin only, with the double gate) runs one transaction: the active
@@ -2028,7 +2031,7 @@ host as the user that runs central, she asks central for a fresh setup token.
    is stored, and the audit row `gui.reset_admin` (source `cli`) is written.
 3. The CLI prints the token once on standard output and a reminder on standard error. It is in no
    log.
-4. Dana opens the GUI, which now answers like flow 24: every page goes to `/setup`. She pastes
+4. aarvee opens the GUI, which now answers like flow 24: every page goes to `/setup`. aarvee pastes
    the token and picks a username and password. A new admin row is created; the old one stays as
    `reset`, and old cookies are already dead.
 
@@ -2039,11 +2042,11 @@ is as powerful as the database file itself. The step only makes the GUI no weake
 
 ## 29. A join token that is shown once
 
-**In one sentence:** Dana creates a join token in the GUI; the page shows the secret exactly once,
+**In one sentence:** aarvee creates a join token in the GUI; the page shows the secret exactly once,
 and refreshing or going back cannot mint a second one.
 
-1. On `/tokens/new` she chooses fleet `dev`, labels, uses and a lifetime (at most 30 days). The
-   form contains a **nonce**: a value signed (HMAC) with her session's CSRF key.
+1. On `/tokens/new` aarvee chooses fleet `dev`, labels, uses and a lifetime (at most 30 days). The
+   form contains a **nonce**: a value signed (HMAC) with aarvee's session's CSRF key.
 2. `POST` `tokenCreate` checks the session and CSRF as in flow 26, validates the fields (`422`
    with field errors if wrong) and then marks the nonce **used** in an in-memory table (kept 1 h,
    at most 1024 entries). Only then does it call `service.CreateToken` with source `gui`.
@@ -2052,12 +2055,347 @@ and refreshing or going back cannot mint a second one.
    with `Cache-Control: no-store`, shows the token with a copy button and the command to run on
    the runner (`mirafleet runner join central.example.com:2222 -name build-1 -token -`), and says
    it cannot be shown again.
-4. If Dana presses back and resubmits, or refreshes, the nonce is already used: the page says
+4. If aarvee presses back and resubmits, or refreshes, the nonce is already used: the page says
    "already created; the token is not shown again" and no second token exists. htmx history
    caching is off, so the page with the token is not kept in the browser's `localStorage`.
 
 The registration code (Operators screen) follows the same rule for a different reason: each
 "Show code" press is audited by `service.OperatorCode`, so the page never refreshes it by itself.
+## Host-mode flows (M7)
+
+<!-- verify: flows 30 to 36 are written from docs/M7.md plus the decided-behaviour notes; step lists name functions that exist in the m7-wave-a worktree (hostx.Executor, hostx.Manager, runner credHolder, service.DeliverRunner, service.RotateDue/rotate, service.IngestRunnerEvents) but the end-to-end wiring (central dispatch for workspace.fs / job_* / output_read / credential.*, S17) was still being added. Re-check each step against the merged code. -->
+
+Flows 30 to 36 are the host-mode story (new in M7). The cast: raj owns a spare VM `vm1.example.com`
+with an ordinary user `dev` and a runner `vm1-dev` in fleet `dev` (workspace mode, executor `host`).
+MIRASTACK LABS' private GitLab, `gitlab.example.com`, is reachable only from the VM. aarvee stored two
+credentials on central: `gitlab-deploy` (kind `ssh-key`, host `gitlab.example.com`) and
+`gitlab-api` (kind `https-token`, host `gitlab.example.com`), and assigned both to `vm1-dev`. Durga's
+project has `.mirafleet.yaml` with `fleet: dev` and `remote: true`. Chapter 3 draws the
+[components](03-Architecture#host-mode-the-m7-runner).
+
+---
+
+## 30. Open a host workspace
+
+**Summary:** the same `workspace.open` as flow 12, with three extra checks (is this runner free,
+does it hold the credentials, is the session already held) and a directory instead of a container.
+
+```mermaid
+sequenceDiagram
+  participant H as Claude Code
+  participant M as mirafleet mcp
+  participant S as service.Service
+  participant St as store (sqlite)
+  participant R as runner vm1-dev
+  participant X as hostx.Executor
+  H->>M: workspace_open {session, credentials?}
+  M->>S: workspace.open (api@)
+  S->>S: host fleet? credentials narrowed, never widened
+  S->>St: reserve (one-operator hold check)
+  S->>R: workspace@ op=create (labels: session, workdir, credentials)
+  R->>R: every named credential held?
+  R->>X: Create
+  X-->>R: session dir (0700)
+  R->>R: start agent socket and broker session
+  R-->>S: created
+  S->>St: row opening to open, audit workspace.open
+  S-->>M: workspace id, reused=false
+```
+
+1. **The tool call.** Claude Code calls `workspace_open`. Arguments: an optional `credentials` list
+   (names; a subset of what the runner holds; the default is all of them), and the session name
+   (`cc:<id>`, flow 20). `.mirafleet.yaml` with `remote: true` also makes the plugin's skill tell
+   Claude to use only the mirafleet tools for this project.
+2. **Central checks the fleet.** It is the same ownership and policy path as flow 12. A host fleet
+   must be in workspace mode with executor `host`. Asking for credentials on any other fleet is a
+   `bad request`. <!-- verify: credentials on a non-host fleet = bad request (service.requireHostFleet) -->
+3. **Placement filters by credentials.** `FilterRunnersByCredentials` keeps only runners whose
+   effective set holds *every* requested credential. `ResolveCredentials` turns "all" into the
+   concrete list. A request can **narrow** the set but never widen it: naming a credential the
+   runner does not hold fails, and so does naming one nobody assigned.
+4. **One operator at a time.** Inside the store's reserve transaction, central counts live
+   workspaces (`opening`, `open`, `closing`) of *other* operators on that runner. If there is any,
+   the open is refused with `runner busy, in use by kalyan`, and placement had already skipped such
+   runners if another was free. No table is added: it is a count over `workspaces`. The hold ends
+   when the holder's last live workspace is closed, reaped, expired, killed, or `lost`.
+5. **The create request.** Central sends `workspace@mirafleet` `create` with labels. The runner
+   (never central) decides the directory.
+6. **The runner creates a directory, not a container.** `hostx.Manager.OpenFor` makes
+   `<root>/sessions/<slug>` (mode `0700`), or, when the label `mirafleet.workdir` carries a name that
+   matches `^[a-z0-9][a-z0-9._-]{0,62}$`, `<root>/work/<name>`. Symlinks are refused. If the same
+   session is already held by a live handle the open is refused (`ErrRefused`).
+   <!-- verify: ErrRefused on concurrent open of the same session; slug derivation of the session id -->
+7. **Tools get their secrets-without-secrets.** The runner starts the session's ssh-agent on
+   `agent.sock`, a broker session with a per-session CA, writes `ssh_config` and `ca.pem`, and hands
+   the executor the environment (`SSH_AUTH_SOCK`, `GIT_SSH_COMMAND`, `HTTPS_PROXY`,
+   `SSL_CERT_FILE`, `GIT_SSL_CAINFO`, `NODE_EXTRA_CA_CERTS`, ...) through `SetSessionEnv`. Every child
+   process gets these over anything the agent sets.
+8. **Audit and answer.** The row goes `opening` to `open` and `audit.action = workspace.open` is
+   written, as in flow 12. The result carries the workspace id.
+
+**What can go wrong:** the runner is held by another operator (step 4, `busy`); no runner holds all
+requested credentials (`unavailable`); `workdir` is invalid or the runner is a container runner.
+
+---
+
+## 31. Reattach by session
+
+**Summary:** closing keeps the directory, and opening the same session (or `workdir`) later finds it
+again, with its files, even after a runner restart.
+
+1. Durga closes their laptop. Claude Code exits, `SessionEnd` or the idle reaper closes the
+   workspace (flows 21 and 22). `workspace_close` stops every process group of the session, closes
+   the agent socket and broker session, and **keeps the directory**. The `workspaces` row becomes
+   `closed`; a record of the directory (`<slug>.json`: dir, created, last used) stays in the
+   runner's state.
+2. The next day Durga runs `claude --resume`. The handoff file gives the same session name
+   `cc:<id>` (flow 20).
+3. `workspace_open` runs flow 30 again. The sticky-session rule from flow 12 finds no live row (the
+   old one is `closed`), so a new row and a new workspace id are made, but the runner receives the
+   *same session id* as the label `mirafleet.session`, so `hostx.Manager.OpenFor` maps it to the
+   *same slug* and finds the existing directory. Their checkout, build caches and
+   uncommitted edits are there. Credentials are loaded fresh from the runner's current set, not from
+   anything saved. <!-- verify: reopen of a closed session reattaches the same directory; notes say host layout <root>/sessions/<slug> and label mirafleet.session (d652c77) -->
+4. With `workdir: shared-app` in `.mirafleet.yaml`, two sessions (or two different Claude sessions
+   of the same operator) share `<root>/work/shared-app`.
+5. `workspace_list` shows the directories with their size and last use, including ones with no
+   live workspace.
+6. **Cleanup** is the only thing that deletes a directory. A daily runner sweep
+   (`hostx.Manager.Sweep`) deletes directories not used for `cleanup.delete_after` (default 30
+   days; `0` or a negative value means never). Tool results warn three days before. Explicit
+   deletion: `workspace_close {delete: true}` (owner only), `mirafleet runner host prune
+   [-older-than D] [-yes]` on the VM (a dry run without `-yes`), or the admin `workspace.kill`
+   with delete on central. A directory with a running background job is never swept.
+
+**What can go wrong:** two live handles for the same session are refused. The next *operator* on a
+runner can read directories the previous operator left, because they are the same OS user; this is
+documented ([section 5.14](05-Security#514-host-mode-and-credentials-m7)).
+
+---
+
+## 32. `bash` with full output and paging
+
+**Summary:** a foreground command runs as the runner's user in the session's current directory;
+its full output is saved on the VM; if the reply had to be cut, the reply says so and how to read
+the rest.
+
+```mermaid
+sequenceDiagram
+  participant H as Claude Code
+  participant M as mirafleet mcp
+  participant S as service.Service
+  participant R as runner vm1-dev
+  participant X as hostx (bash)
+  H->>M: bash {command, timeout_s}
+  M->>S: workspace.exec
+  S->>S: owner, confirm, audit start row
+  S->>R: workspace@ op=exec
+  R->>X: Bash(command, timeout, request id)
+  X->>X: bash -lc, tee to out/request id
+  X-->>R: exit code, inline text, bytes, ref, cwd
+  R-->>S: result
+  S->>S: audit end row
+  S-->>M: result
+  M->>M: cap, neutralise control tags
+  H->>M: read_output {ref, offset, tail_lines, grep}
+  M->>S: workspace.output_read
+  S->>R: op=output_read
+  R-->>M: exactly the requested bytes
+```
+
+1. **Dispatch.** Same path as flow 13 (ownership, `confirm` on a guarded fleet, `start` audit row
+   before dispatch). The tool is `bash{command, timeout_s, description, run_in_background}`. The
+   default timeout is 120 s and the maximum is 600 s (10 minutes, like Claude Code's Bash tool).
+2. **A fresh shell each time.** The runner runs `bash -lc COMMAND` (fallback `sh -c`) with a
+   *clean* environment: only the names in the runner's `env_allow`, the runner-set tool
+   variables of flow 30, `HOME`, `USER`, `PATH` and `LANG`. It starts a new session and process group
+   (`Setsid`) and passes only file descriptors 0 to 2. Environment variables set in one call do
+   **not** persist.
+3. **The directory does persist.** A wrapper reports the final `pwd` on an extra descriptor; the
+   runner saves it per session, and the result carries it as `Cwd`. The next call starts there. This
+   mimics Claude Code's own Bash tool. <!-- verify: cwd persistence via fd 3 wrapper and the Cwd result field -->
+4. **Everything is saved.** While the command runs, the runner tees stdout and stderr into
+   `out/<request_id>` in the session's state directory. The last 32 such files are kept, each at most
+   64 MiB (`hostx.KeepOutputs`, `hostx.MaxOutputFile`).
+5. **Never a silent cut.** The reply holds as much text as fits (a budget of about 32 KiB of JSON
+   text per stream) and always carries `stdout_bytes`, `stderr_bytes`, `truncated` (with how many
+   bytes were omitted from the head and the tail) and a `ref`. The text itself says how to page.
+   <!-- verify: inline budget 32 KiB per stream (hostx.inlineBudget) versus docs/M7.md wording "truncated{head, tail, omitted}"; result fields Ref/StdoutBytes/StderrBytes/Omitted/Truncated/Cwd -->
+6. **Paging.** `read_output{ref, offset, limit, tail_lines, grep}` reads the saved file: a byte
+   `offset` and `limit` (at most 1 MiB), the last N lines, or only lines matching an RE2 regular
+   expression. It returns `next_offset` to continue. Paging a 5 MiB build log from offset 0 in
+   chunks returns exactly the original bytes.
+7. **The MCP layer.** The `mcp` process applies the output cap from chapter 5.11 and neutralises
+   harness-control tags (such as `<system-reminder>`) in every tool result and error. The file
+   tools' own notices are plain `[Warning: ...]` text. See [section 5.11](05-Security#511-prompt-injection-through-tool-output).
+8. **Timeout.** When `timeout_s` passes, the runner kills the whole process group, and the
+   result says so and still carries the output saved so far.
+
+---
+
+## 33. A background job
+
+**Summary:** `run_in_background` starts a supervised shell that outlives the tool call, writes its
+output to files, and is polled, tailed or killed later.
+
+1. **Start.** `bash {command, run_in_background: true}` becomes `workspace.job_start`. The runner
+   starts the hidden `mirafleet host-shim job` (`cmd/mirafleet/host_shim_linux.go`), which runs the
+   command in its own process group and supervises it. The reply returns at once with a
+   `shell_id`.
+2. **Where output goes.** The shim writes `stdout`, `stderr` and `status.json` under
+   `jobs/<id>/` in the session's state directory. The files belong to the agent's own user, so they
+   are informational: the agent could edit them. Each stream is capped at 256 MiB (the first 1 MiB
+   plus a rotating tail). <!-- verify: log cap 256 MiB per stream (head 1 MiB + rotating tail), 8 shells per session, job_max default 12h <= 24h in hostx/job_linux.go -->
+3. **Limits.** At most 8 background shells per session; a maximum duration per fleet (default 12
+   hours, at most 24). When it passes, the group is killed.
+4. **Polling.** `bash_output{shell_id, filter?}` returns the output since the **previous**
+   `bash_output` call (each call advances the position), plus the state and exit code. A `filter`
+   regular expression returns only matching lines. `read_output{shell_id, stream, offset, ...}` re-reads
+   from any earlier point. `job_list` lists the session's shells with state and exit code.
+5. **Killing.** `kill_shell{shell_id}` signals the whole process group.
+6. **A running job keeps the workspace alive.** The runner's heartbeat reports `busy`, central touches the
+   workspace row at most every 5 minutes, and the idle reaper ([flow 16](#16-the-ttl-reaper)) skips
+   a busy session. The sweep of flow 31 also never deletes a directory with a running job.
+7. **Runner restart.** See flow 35: a job survives it.
+
+**What can go wrong:** the shell id is unknown (`not_found`), the 8-shell limit is reached, or the
+command exits at once (`state: exited` with an exit code and the output so far).
+
+---
+
+## 34. Credential assign, delivery, use and rotation
+
+**Summary:** aarvee enters a secret once; central stores it encrypted; the runner receives it in
+memory; the agent uses it without reading it; later aarvee replaces it and the new value is live
+at once.
+
+```mermaid
+sequenceDiagram
+  participant D as aarvee (GUI / CLI)
+  participant C as service.Service
+  participant DB as sqlite (ciphertext)
+  participant R as runner vm1-dev (memory)
+  participant A as agent socket / broker
+  participant G as gitlab.example.com
+  D->>C: credential.set (value in a body frame)
+  C->>DB: seal (AES-GCM), audit credential.set, no value
+  D->>C: credential.assign gitlab-deploy to vm1-dev
+  C->>C: effective set = runner assignments union fleet assignments
+  C->>R: creds_sync (generation, whole set)
+  R->>R: swap the in-memory set atomically
+  Note over R,A: agent runs git push
+  A->>G: signed login or injected header
+  R->>C: events: credential.use (aggregated)
+  D->>C: credential.set (new value)
+  C->>R: creds_sync (new generation)
+  Note over R,A: next git push uses the new value
+```
+
+**A. Set.** On central the value arrives as a *body frame* (the same mechanism as file
+transfer, [flow 14](#14-reading-and-writing-files-body-frames)), so it is never in a JSON request
+that gets logged. The CLI reads it from stdin only: `mirafleet central credential set gitlab-deploy
+-kind ssh-key -hosts gitlab.example.com -known-hosts ./pinned < ./deploy_key`. A flag or argument
+carrying the value is refused. The GUI form is write-only too, and has no file upload. Other flags:
+`-user`, `-auth basic|bearer|header`, `-header NAME`, `-host-binding required|off`, `-expires`,
+`-rotate gitlab_self -rotate-project P`. `service.SetCredential` validates the kind and hosts,
+computes a fingerprint (admin-only), seals the value with `internal/secrets` (AES-256-GCM, fresh
+nonce, AAD = credential id and version), stores the row, and writes an audit row naming the
+credential but **never the value**. Replacing the value bumps `version` and sets `rotated_at`.
+
+**B. Assign.** `credential.assign NAME -runner fleet/runner` or `-fleet F` stores a row in
+`credential_assignments` (exactly one of runner or fleet; the database enforces it). A runner's
+**effective set** is its own assignments united with those of its fleet.
+
+**C. Deliver.** `Service.DeliverRunner` builds the set for a connected host runner and sends it
+as a `creds_sync` operation on the `workspace@mirafleet` channel, **on connect and on every change**
+(`RunnerConnected`, `deliverHolders`, `deliverTo`). Each sync carries a generation number
+and the whole set. The runner's `credHolder.apply` replaces its set atomically: a removed
+credential stops working at once, and a stale (lower-generation) sync is ignored. Values live in runner
+memory only. A **revoked** runner gets nothing again, because its connection is gone.
+The heartbeat reports each credential's name, kind, hosts and status (`ok`, `expiring`, `expired`,
+`invalid`); operators see names, kinds, hosts and status in `runners.list`, while fingerprints and
+expiry dates are admin-only.
+
+**D. Use.**
+- *SSH:* the agent runs `git clone git@gitlab.example.com:mirastack/app.git`. `ssh` reads `SSH_AUTH_SOCK`
+  and asks the session's restricted agent to sign. With host binding the agent first checks that the
+  server's host key is in `gitlab-deploy`'s pinned `known_hosts`; it signs only the user-auth request
+  for the user `git`.
+- *HTTPS:* `git clone https://gitlab.example.com/mirastack/app.git` goes to the broker through
+  `HTTPS_PROXY`. Because `gitlab.example.com` is a credential host, the broker terminates TLS with
+  the per-session CA, strips whatever `Authorization` header the client sent, adds the stored one,
+  and forwards over verified TLS (system certificates plus the corporate CA). Redirects are never
+  followed. A host without a credential is a raw `CONNECT` tunnel.
+- *Registry:* on a `401 Bearer` challenge the broker fetches the token itself and caches it per
+  scope; the client never sees a 401 or a JWT.
+- *Audit:* every use is logged in the runner's local JSONL file and counted. Counts are sent to central
+  as `events` batches (per session, credential, host and status, in 60-second windows; at most 128
+  events or 64 KiB per batch). Central writes audit rows `credential.use` with source `runner`; a
+  flood becomes an `events.dropped` row. <!-- verify: events@mirafleet batch limits (transport.MaxBatchEvents/MaxBatchBytes) and the source "runner" audit rows -->
+
+**E. Rotate.** Three ways, from least to most automatic.
+1. *Manual:* aarvee runs `credential set` (or uses the GUI replace form) with the new value, which
+   goes through step C. Every running session uses it from its next connection.
+2. *Expiry warnings:* 14 days before `expires`, the credential's status becomes `expiring` (GUI,
+   heartbeat, and tool results that name the credential).
+3. *GitLab self-rotation (opt-in):* with `rotate: gitlab_self`, central's `RunRotation` loop calls
+   `RotateDue` and, when less than 7 days remain, `rotate`: it calls GitLab's
+   `POST /projects/:id/access_tokens/self/rotate` with the token itself (the token needs the
+   `self_rotate` scope), stores the new sealed value **in the same transaction as its audit row**,
+   then pushes it to every assigned runner. It needs central to reach GitLab over HTTPS (system
+   certificates plus the file named by `MIRAFLEET_CORPORATE_CA_FILE`). If GitLab is unreachable,
+   the failure is audited (`credential.rotate_failed`), shown in the GUI, and the old token keeps
+   working until it expires; rotation then is manual. <!-- verify: audit action names credential.rotate / credential.rotate_failed (GUI flash ids exist; confirm the audit action strings in service/credentials.go) -->
+
+**What can go wrong:** the runner is offline when the value changes (it receives the whole set on
+reconnect); the wrong or missing `MIRAFLEET_SECRETS_KEY` (central refuses to start when credentials exist but the key is missing or wrong;
+[section 6.19](06-Data-Model#619-host-mode-and-credentials-migration-0004-m7)); a credential is deleted while sessions use it (the next `creds_sync` removes
+it, and the next use fails).
+
+---
+
+## 35. Runner restart: re-adoption
+
+**Summary:** a restarted runner picks its sessions and running jobs back up instead of treating them
+as lost.
+
+1. **What survives.** The systemd unit uses `KillMode=process`, so stopping the runner kills only
+   the runner process and not its children. Background shells run under `host-shim` in their own
+   process group, so they keep going. Directories are just files.
+2. **Start-up.** The new runner process hardens itself first (non-dumpable, no core dumps, refuses
+   uid 0 and capabilities; [section 5.14](05-Security#514-host-mode-and-credentials-m7)),
+   *then* connects to central. It holds **no secrets** yet.
+3. **Reconnect and sync.** Central sees the runner connect (a newer connection replaces an older half-open one and
+   writes a `runner.replaced` audit row, and the GUI flags the runner) and sends `creds_sync`
+   (flow 34 C). Only now do the secrets exist in the new process's memory.
+4. **Re-adopt sessions.** The executor reads its session records (`hostx.Manager.OpenSessions`):
+   sessions whose `open` flag was left set are re-attached. The runner rebuilds each session's
+   agent socket, broker session and environment from the freshly delivered credentials.
+5. **Re-adopt jobs.** For each job directory, the executor reads `status.json` (the pid and the
+   process **start time**, so a reused pid is not mistaken for the job) and checks the process is still
+   the same one. A live one is `running` again; one that ended while the runner was down is read from
+   its exit status file. <!-- verify: re-adoption by status.json pid + start time (hostx/job_linux.go) -->
+6. **Reconcile.** Central's reconcile (flow 17) compares its `open` rows with the runner's
+   list; sessions the runner re-adopted stay `open`, so Durga's `bash_output` simply continues.
+   A session the runner cannot find becomes `lost`.
+
+**What can go wrong:** the runner was down so long that central marked the workspaces `lost`
+(flow 17); the runner process was killed together with its children (the unit file did not have
+`KillMode=process`).
+
+---
+
+## 36. The cleanup sweep and prune
+
+**Summary:** a once-a-day sweep and one command delete directories nobody is using.
+
+1. The runner runs `hostx.Manager.Sweep` daily. For each session directory it compares `last_used`
+   with `cleanup.delete_after`. Over the limit and not busy: delete (only inside `root`; the
+   deletion refuses paths that resolve outside it). Within 3 days of the limit: add a warning
+   to results.
+2. `mirafleet runner host prune [-older-than D] [-yes]` does the same by hand. Without `-yes` it is a
+   dry run that lists what would go.
+3. The timestamp comes from an injectable clock in tests, so "30 days later" is a test without waiting.
 
 ---
 
@@ -2074,6 +2412,9 @@ The registration code (Operators screen) follows the same rule for a different r
 | GUI setup token | made at first start or by `reset-admin`; valid 24 h; single use | `EnsureGUISetup`, `gui reset-admin`, `CompleteGUISetup` (flows 24, 28) | none: a file and a table row |
 | GUI session | live until idle 30 min, 12 h old, replaced by a password change, or deleted | `GUILogin`, `GUILogout`, `ChangeGUIPassword`, `ResetGUIAdmin`, the purge (flows 25, 27, 28) | none to runners; the browser is sent to `/login` on its next request |
 | Workspace | `opening`, `open`, `closing`, `closed`, `failed`, `lost` (see [chapter 6](06-Data-Model#the-workspace-state-machine)) | `workspace.open` / `close`, the reaper, reconcile, revoke cascades, `workspace.kill` | runner revoke: its workspaces go `closing` then `lost`; operator revoke: `closing` then `closed`; runner disable: no new open, exec or write |
+| Host session directory (M7) | present (live or closed), deleted | `workspace_close {delete: true}`, the daily sweep, `runner host prune`, admin kill with delete | none: closing never deletes (flow 31) |
+| Background job (M7) | running, then exited, killed or timed out | `bash {run_in_background}`, `kill_shell`, job limit, runner restart re-adoption | a running job keeps its workspace busy and is not reaped (flow 33) |
+| Credential (M7) | stored, assigned, delivered (per runner: `ok`, `expiring`, `expired`, `invalid`), deleted | `credential set/assign/unassign/rotate/delete` | delivery on connect and on every change (flow 34) |
 
 ## Failure: what you see and what the system does
 
@@ -2083,7 +2424,7 @@ The registration code (Operators screen) follows the same rule for a different r
 | Central restarts | Operators get errors from `mcp api` until it is back; runners show offline then online | In-flight actions end as `cancelled`; runners reconnect and re-register (flow 11). |
 | Wrong or unknown join token | `join refused` (identical for every cause) | Nothing is consumed or stored; the real reason is logged on central only (flow 3). |
 | Central presents an unexpected host key at join | Client aborts with a host-key mismatch before sending the token | The token never leaves the runner (flow 3). |
-| Registration code from the previous 60 s window | `registration refused` | Nothing stored; ask Dana for a fresh code (flow 6). |
+| Registration code from the previous 60 s window | `registration refused` | Nothing stored; ask aarvee for a fresh code (flow 6). |
 | Guarded fleet and no `confirm` | `bad_request`: fleet requires `confirm` to equal the fleet name | A `denied` audit row; nothing runs (flow 7). |
 | Runner is `pending` or `disabled` | `conflict`: "runner is pending" or "runner is disabled" | No start row, nothing runs (flows 5 and 7). |
 | Audit database cannot take the start row | `unavailable`: "audit unavailable" | Nothing runs: no row, no exec (flow 7). |
@@ -2097,7 +2438,7 @@ The registration code (Operators screen) follows the same rule for a different r
 | `workspace.open` twice quickly for one session | The second gets `conflict`: "workspace is still opening" | The first create continues (flow 12). |
 | Image not in the fleet allowlist | `bad_request`: "image is not allowed by the fleet" | Nothing reserved or created (flow 12). |
 | Operator already holds 8 workspaces | `conflict`: "workspace limit reached (8)" | A `denied` audit row (flow 12). |
-| bob uses alice's workspace id | `not_found`, identical to an unknown id | Nothing leaks; no runner is contacted (flow 13). |
+| kalyan uses durga's workspace id | `not_found`, identical to an unknown id | Nothing leaks; no runner is contacted (flow 13). |
 | Forbidden env name (for example `ANTHROPIC_API_KEY`) | `bad_request` naming the variable, never its value | A refused audit row; nothing runs (flow 13). |
 | `exec` runs past its timeout | The result has `timed_out: true` and outcome `timeout` | The runner kills the exec; daemonised children survive until close (flow 13). |
 | Output bigger than 1 MiB | `truncated: true`, head and tail kept | Nothing fails; the middle is dropped (flow 13). |
@@ -2131,20 +2472,25 @@ The registration code (Operators screen) follows the same rule for a different r
 | GUI: revoke form with the wrong typed name | `422`, the form again with an error | Nothing changes (flow 26). |
 | GUI: resubmitted token form | "already created; the token is not shown again" | No second token is minted (flow 29). |
 | GUI: all hash slots busy | `503` with `Retry-After: 1` | Argon2id runs at most two at a time (flow 25). |
+| `workspace_open` on a host runner another operator holds (M7) | `conflict`: "runner busy, in use by kalyan" | A `denied` audit row; placement had skipped held runners if another was free (flow 30). |
+| Requested credential not held by any runner of the fleet (M7) | `unavailable`, naming no value | Nothing is created (flow 30). |
+| `bash` output too long for the reply (M7) | The text plus `stdout_bytes`, `stderr_bytes`, `truncated` and a `ref` | The full output is on the VM; `read_output` pages it (flow 32). |
+| Runner restarted while a job runs (M7) | `bash_output` continues | The job survives and is re-adopted (flow 35). |
+| GitLab unreachable at self-rotation (M7) | A "rotation failed" notice in the GUI | An audit row; the old token keeps working until it expires (flow 34). |
 
 ## Check your understanding
 
 1. In flow 3, why does it matter that the host-key pin is checked during the SSH handshake and not
    after the token is sent?
-2. `bob` registers at 10:03:59 with a code that was shown at 10:03:12. Does it work? What if he
+2. `kalyan` registers at 10:03:59 with a code that was shown at 10:03:12. Does it work? What if kalyan
    tries at 10:04:01?
 3. In `RunAction`, why is the start audit row written before the call to `Registry.Exec`, and what
    happens if writing it fails?
 4. An admin disables `db-1` while a 5-minute action is running on it. Does the action stop? What
    about when the admin revokes `db-1` instead?
-5. After `central operator revoke bob`, Bob's laptop is still connected for a fraction of a second.
+5. After `central operator revoke kalyan`, Kalyan's laptop is still connected for a fraction of a second.
    Which two mechanisms make sure it does not stay connected?
-6. alice sends `workspace.open` for session `s1` twice. What does she get the second time, and
+6. durga sends `workspace.open` for session `s1` twice. What does durga get the second time, and
    what if `build-1` went offline in between?
 7. Why does central read the body frame of `write_file` only after the policy, ownership and
    confirm checks? What would an attacker gain if it read the body first?
@@ -2154,16 +2500,24 @@ The registration code (Operators screen) follows the same rule for a different r
    about the environment?
 10. The MCP `exec` tool is called while the connection to central drops. Is the call retried? Is
     a `list_fleets` call retried? Why the difference?
-11. alice quits Claude Code for lunch and comes back with `claude --resume`. What happens to her
+11. durga quits Claude Code for lunch and comes back with `claude --resume`. What happens to durga's
     workspace in between, and which file makes the reattach work? What changes with no hooks?
-12. The model calls `run_action` on `prod` and the hook shows alice a prompt. Which two components
+12. The model calls `run_action` on `prod` and the hook shows durga a prompt. Which two components
     would still stop a call that has no `confirm`, even with no plugin installed?
-13. Someone on the LAN opens `https://central.example.com:8443/setup` before Dana does. What can
+13. Someone on the LAN opens `https://central.example.com:8443/setup` before aarvee does. What can
     they do, and what can they not do?
-14. Dana changes her GUI password on her laptop. What happens to the session still open in her
+14. aarvee changes the GUI password on a laptop. What happens to the session still open in a
     phone's browser, and why on the very next request?
-15. Dana revokes `dev/build-1` from the GUI. List the checks before `Service.Lifecycle` runs, and
+15. aarvee revokes `dev/build-1` from the GUI. List the checks before `Service.Lifecycle` runs, and
     say what the audit row records that tells it apart from a CLI revoke.
+16. Durga closes a host workspace on Monday and reopens the same session on Wednesday. Which
+    files are still there, and what is the only thing that deletes them?
+17. A 200 MiB build log scrolls past in a foreground `bash` call. What does Claude receive, and
+    how can it read the error at line 41,203?
+18. aarvee replaces the value of `gitlab-api`. Does `vm1-dev` need a restart? What happens to a
+    `git push` already in flight?
+19. The runner is restarted during a 3-minute build. Why does the build survive, and why can
+    the new runner process not read the token it needs?
 
 <details>
 <summary>Answers</summary>
@@ -2173,7 +2527,7 @@ The registration code (Operators screen) follows the same rule for a different r
    the SSH host-key callback, so on a mismatch the handshake aborts and the token is never sent.
 2. At 10:03:59 it works: the code is valid for the whole step 10:03:00 to 10:03:59, and the
    same code verifies repeatedly. At 10:04:01 it is refused: `VerifyCode` only accepts the code of
-   the current step, and the step changed. Bob gets the identical "registration refused" error and
+   the current step, and the step changed. Kalyan gets the identical "registration refused" error and
    must ask the admin for the new code.
 3. The start row records intent before any side effect. If it cannot be written (database
    unavailable), `RunAction` returns `unavailable` ("audit unavailable") and nothing is executed:
@@ -2183,14 +2537,14 @@ The registration code (Operators screen) follows the same rule for a different r
    New `action.run` calls are refused with `conflict`. Revoke does stop it: `Tombstone` and `Kick`
    cancel the session context, the exec channel closes, the runner kills the process group, and the
    outcome row says `cancelled` with message "runner revoked".
-5. Central closes his open connections right after committing the revoke, and a re-check catches
+5. Central closes kalyan's open connections right after committing the revoke, and a re-check catches
    any connection that slipped in around the commit. In detail: `Service.RevokeOperator` commits the revoked status and then `OperatorConns.KickOperator` closes
    every tracked connection, which cancels the in-flight requests. For a connection that
    authenticated just before the commit and was added to `OperatorConns` after the kick,
    `serveOperator` re-reads the operator right after `add` and closes the connection if it is not
    active. New connections are refused by `KeyAuth` because the stored status is `revoked`.
-6. The second time she gets the same workspace with `reused: true`. If `build-1` is offline, she
-   gets `unavailable`: central never creates a fresh workspace elsewhere, because her files are on
+6. The second time durga gets the same workspace with `reused: true`. If `build-1` is offline, durga
+   gets `unavailable`: central never creates a fresh workspace elsewhere, because their files are on
    `build-1`.
 7. Reading the body costs memory (up to 1 MiB per call) and time. If central read it first, anyone
    with a valid connection could make it buffer megabytes for requests that will be refused (wrong
@@ -2215,14 +2569,25 @@ The registration code (Operators screen) follows the same rule for a different r
     and writes a `denied` audit row. The hook is only convenience.
 13. They can load the page and try tokens, within the per-IP rate limit. They cannot succeed: the
     token has 256 bits, no endpoint reveals or regenerates it, and every other page just redirects
-    to `/setup` without showing data. Their one real chance is a man in the middle on Dana's first
+    to `/setup` without showing data. Their one real chance is a man in the middle on aarvee's first
     visit, which the fingerprint check (or an `ssh -L` tunnel) prevents.
 14. The phone session is dead. `ChangeGUIPassword` bumps the admin's generation and deletes every
     other session row in the same transaction. Even without the delete, `GUIAuthenticate` compares
     the session's generation with the admin's on every request and would refuse it.
 15. `Host` allowlist, in-flight cap and body limits; a live session; the CSRF checks (cross-origin
     headers, then the token); the typed name `dev/build-1`. Then the same service code as the CLI.
-    The row has `source` = `gui` and actor `dana`; the CLI's row says `cli`.
+    The row has `source` = `gui` and actor `aarvee`; the CLI's row says `cli`.
+16. All of them: closing keeps the directory and reopening the same session finds it again. Only the
+    cleanup sweep (after `delete_after`, default 30 days), `workspace_close {delete: true}`, `runner host
+    prune` or an admin kill with delete removes it.
+17. The first part of the output (about 32 KiB per stream), exact byte counts, how much was
+    omitted, and a `ref`. It calls `read_output {ref, grep: "error"}` or `tail_lines` or an
+    `offset`, and gets exactly those bytes from the file on the VM.
+18. No. Central pushes a new `creds_sync`; the runner swaps its in-memory set atomically and
+    the next request uses the new value. A push in flight keeps whatever it was already given.
+19. The unit uses `KillMode=process` and the job runs under `host-shim` in its own process group, so
+    it is not killed. The new runner starts with no secrets in memory and receives them again by
+    `creds_sync` after it reconnects; nothing was ever on disk.
 
 </details>
 

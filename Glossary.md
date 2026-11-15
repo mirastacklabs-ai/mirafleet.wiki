@@ -1,11 +1,11 @@
-> Generated from `docs/` at 267d7fd. Edit the source in the repository, not this page.
+> Generated from `docs/` at 824ce81. Edit the source in the repository, not this page.
 
 # Glossary
 
 Every term used in the mirafleet guide and code, alphabetical. Each entry has a short plain
-definition and a link to the chapter that explains it properly. Examples use the Acme running
+definition and a link to the chapter that explains it properly. Examples use the MIRASTACK LABS running
 example (central `central.example.com:2222`, fleets `dev` and `prod`, runners `build-1` and
-`db-1`, operators `alice` and `bob`).
+`db-1`, operators `durga` and `kalyan`).
 
 Jump to: [A](#a) [B](#b) [C](#c) [D](#d) [E](#e) [F](#f) [G](#g) [H](#h) [I](#i) [J](#j)
 [K](#k) [L](#l) [M](#m) [N](#n) [O](#o) [P](#p) [R](#r) [S](#s) [T](#t) [U](#u) [W](#w) [Y](#y)
@@ -24,6 +24,19 @@ cookies (`__Host-mf_session`, `__Host-mf_pre`, `__Host-mf_flash`) all use it. Se
 
 ## A
 
+**AES-256-GCM.** The cipher central uses to store credential values: a 32-byte key, a fresh random
+12-byte [nonce](#n) per value, and an authentication tag that makes any change to the stored bytes
+detectable. In `internal/secrets`. See [chapter 2.14](02-Background#214-host-mode-background-secrets-you-can-use-but-not-read-m7).
+
+**Agent forwarding.** `ssh -A`: lets a remote machine use your local ssh-agent through the SSH
+connection. Convenient, but the remote side can ask the agent to sign for as long as you are
+connected (see [signing oracle](#s)). mirafleet does not forward; it starts a restricted agent per
+session on the VM instead. See [chapter 2.14](02-Background#214-host-mode-background-secrets-you-can-use-but-not-read-m7).
+
+**Associated data (AAD).** Extra bytes that AES-GCM authenticates without encrypting. mirafleet uses
+the credential id and version, so a ciphertext cannot be moved to another row. See
+[chapter 6.19](06-Data-Model#619-host-mode-and-credentials-migration-0004-m7).
+
 **Action.** A named, pre-approved command that a runner may run, defined in `actions.yaml`, for
 example `tail-logs`. An action is an argv array plus optional validated parameters and a timeout.
 See [chapter 3](03-Architecture) and [chapter 5](05-Security).
@@ -36,7 +49,7 @@ the machine being protected and is the security boundary. See [chapter 5](05-Sec
 
 **Actions guard.** See [guard](#g).
 
-**Admin.** The person (in our examples, Dana) who manages central, from the CLI on the central
+**Admin.** The person (in our examples, aarvee) who manages central, from the CLI on the central
 host or from the admin GUI: creates fleets and tokens, approves and revokes runners, reads the
 registration code. Admin work happens only on central. The admin is not an operator. See
 [chapter 10](10-Operations).
@@ -78,7 +91,23 @@ uses the SQLite store; the runner writes JSON lines to a file. See [chapter 8](0
 **AuthProvider.** The Go interface that turns an SSH public key into a principal. One of four
 "enterprise seams". See [chapter 8](08-Code-Tour).
 
+**Attestation.** A signed statement about an artifact. mirafleet's releases carry a *build
+provenance* attestation for each archive and package: "this file was built by this workflow from
+this commit". Check one with `gh attestation verify FILE --repo mirastacklabs-ai/mirafleet`. See
+[chapter 2](02-Background#213-release-and-distribution-basics) and
+[chapter 5](05-Security#513-supply-chain-and-releases).
+
 ## B
+
+**Background job / background shell.** A host-mode command started with `bash {run_in_background:
+true}`. A hidden `mirafleet host-shim job` supervises it in its own process group, logging to files;
+poll with `bash_output`, re-read with `read_output`, stop with `kill_shell`. Survives a runner
+restart. See [flow 33](04-Flows#33-a-background-job).
+
+**Broker.** The runner-local HTTPS proxy of host mode (`internal/workspace/broker`). For credential
+hosts only it terminates TLS with a per-session CA, injects the stored `Authorization` header and
+does the registry token exchange; other hosts are plain tunnels. See
+[chapter 2.14](02-Background#214-host-mode-background-secrets-you-can-use-but-not-read-m7) and [5.14](05-Security#514-host-mode-and-credentials-m7).
 
 **Body frame.** A second length-prefixed frame sent right after a workspace request frame,
 carrying a file or stdin (at most 1 MiB). Central reads it only after the caller has been
@@ -100,6 +129,20 @@ is one). Anyone who copies it can use it, so it is random, hashed at rest and sh
 See [chapter 7](07-Protocols).
 
 ## C
+
+**Corporate CA.** A company's own certificate authority, which signs the certificates of internal
+servers such as `gitlab.example.com`. Host mode trusts it for upstream TLS (`corporate_ca_file` in
+`workspace.yaml` on the runner; `MIRAFLEET_CORPORATE_CA_FILE` for central's GitLab rotation).
+
+**Credential.** A secret stored on central by name (kind `ssh-key`, `https-token` or `registry`,
+with the hosts it applies to), encrypted at rest, write-only, assigned to runners or fleets. The
+agent can use it but never read it. See [chapter 6.19](06-Data-Model#619-host-mode-and-credentials-migration-0004-m7).
+
+**Credential holder.** The runner's in-memory set of delivered credentials (`internal/runner/creds.go`),
+replaced atomically by each `creds_sync`. Never written to disk.
+
+**`creds_sync`.** The operation central sends on `workspace@mirafleet` to give a host runner its full
+effective credential set, on connect and on every change. See [flow 34](04-Flows#34-credential-assign-delivery-use-and-rotation).
 
 **Cancel / cancellation.** Telling running work to stop, in Go through a `context`. Revoke
 cancels in-flight actions; the audit outcome is `cancelled`. See
@@ -167,7 +210,24 @@ and [chapter 3](03-Architecture#operator-side).
 **CVE.** "Common Vulnerabilities and Exposures": a public id for a known security bug, such as
 CVE-2024-45337 in the Go SSH library. See [chapter 5](05-Security).
 
+**Checksum.** A hash (usually SHA-256) of a file, published in `checksums.txt`, to detect a
+corrupted or swapped download. It does not stop someone who replaces the file *and* the checksum;
+that is what a signature is for. See
+[chapter 2](02-Background#213-release-and-distribution-basics).
+
+**Compose (Docker Compose).** A tool and YAML format that describes several containers, volumes
+and ports and starts them together. mirafleet ships `deploy/compose/` for central, an actions
+runner and a one-machine lab. See [chapter 10](10-Operations).
+
+**cosign.** The Sigstore tool mirafleet uses to sign `checksums.txt` and the container images.
+See *keyless* and [chapter 5](05-Security#513-supply-chain-and-releases).
+
 ## D
+
+**Dumpable / non-dumpable.** A Linux process flag. A non-dumpable process (`prctl(PR_SET_DUMPABLE, 0)`)
+cannot be `ptrace`d by other non-root processes, its `/proc/<pid>/{mem,environ,fd,...}` are closed to
+them, and it leaves no core dump. The host runner sets it before loading any secret. See
+[chapter 5.14](05-Security#514-host-mode-and-credentials-m7).
 
 **DACL (discretionary access-control list).** The Windows list of "which account may do what" on
 a file or folder. Windows has no `0600`, so mirafleet creates the operator key and its directory
@@ -206,7 +266,19 @@ independent gates; admin-only calls add a direct check of the caller's kind as a
 methods are absent from the operator method table, and the policy denies them as well. See
 [chapter 5](05-Security).
 
+**DCO (Developer Certificate of Origin).** A short statement that you have the right to submit a
+change under the project's licence, recorded by a `Signed-off-by: Name <email>` line in the
+commit. A CI check (`dco.yml`) looks for it on every commit of a pull request. Only the commit's
+author can make the promise. See [chapter 11](11-Contributing).
+
 ## E
+
+**Effective set.** The credentials a runner holds: its own assignments united with those of its
+fleet. See [chapter 6.19](06-Data-Model#619-host-mode-and-credentials-migration-0004-m7).
+
+**Enrolment key.** A runner's own private key, kept on its disk so it can reconnect. In host mode the
+agent runs as the same user and can read it; this is an accepted open-source gap, with a
+`runner.replaced` audit row as the only trace. See [chapter 5.14](05-Security#514-host-mode-and-credentials-m7).
 
 **Ed25519.** The public-key signature algorithm mirafleet uses (SSH name `ssh-ed25519`); the only
 key type accepted. See [chapter 2](02-Background#21-public-key-cryptography-and-ed25519).
@@ -241,6 +313,10 @@ host through the guard. In workspace mode, a `workspace.Executor` (Go interface 
 
 ## F
 
+**fsops.** `internal/workspace/fsops`, the pure Go package behind the host-mode file tools (read,
+write, edit, multi_edit, notebook_edit, ls, glob, grep). It runs in the runner process as its OS user.
+See [chapter 3](03-Architecture#host-mode-the-m7-runner).
+
 **Fail closed.** When something goes wrong, refuse rather than allow. Example: if the `start`
 audit row cannot be written, the action does not run. See [chapter 5](05-Security).
 
@@ -270,6 +346,10 @@ exactly one fleet; each fleet has a mode (`actions` or `workspace`). See
 **Frame.** One length-prefixed message: 4 bytes (big-endian) giving the JSON length, then the
 JSON. See [chapter 7](07-Protocols).
 
+**Formula (Homebrew).** A small Ruby file that tells Homebrew where to download a program and its
+checksum. mirafleet's formula is generated from `checksums.txt` by `relgen brew` and lives in the
+*tap*. See [chapter 2](02-Background#213-release-and-distribution-basics).
+
 ## G
 
 **goroutine.** A lightweight concurrent function in Go, started with `go f()`. Thousands can run
@@ -292,6 +372,16 @@ See [chapter 5, 5.3.7](05-Security#537-guarded-fleets-confirm-must-equal-the-fle
 
 ## H
 
+**Host binding.** The ssh-agent check using `session-bind@openssh.com` (OpenSSH 8.9 and later): the
+agent signs only if the server's host key, reported by the client, is pinned in the credential's
+`known_hosts`. Can be set `off` per credential. See [chapter 5.14](05-Security#514-host-mode-and-credentials-m7).
+
+**Host mode.** Workspace mode with `executor: host`: tools run directly as the runner's own OS user on
+a VM, without a container; credentials come from central. See
+[chapter 1.4a](01-What-Is-Mirafleet#14a-host-mode-remote-development-on-a-vm-m7).
+
+**hostx.** `internal/workspace/hostx`, the host executor (hardening, session directories, bash,
+jobs, cleanup). `host-shim` is the hidden `mirafleet host-shim job` that supervises one background shell.
 **HSTS (HTTP Strict-Transport-Security).** A header telling a browser to use only HTTPS for a
 host name and to hide the "proceed anyway" button on certificate errors. Central sends it only
 with an operator certificate, never with the self-signed one. See
@@ -365,6 +455,8 @@ use by default, 24 h lifetime, maximum 30 days. Central stores only a SHA-256 of
 
 ## K
 
+**Key-check value.** An HMAC of a constant under the secrets key, stored in `secrets_meta`, so central
+notices a missing or wrong `MIRAFLEET_SECRETS_KEY` and refuses to start.
 **Keyset paging.** Paging through rows by "the next N rows after id X" instead of "skip M rows".
 The GUI's Audit screen uses it, so a page costs the same however deep you go. See
 [chapter 6](06-Data-Model#617-the-gui-tables-migration-0003).
@@ -374,6 +466,11 @@ See [chapter 4](04-Flows).
 
 **known_hosts.** A file recording the pinned host key. Written by `runner join` and `mcp login`
 after the first, pinned connection. See [chapter 2](02-Background#23-host-key-pinning-versus-trust-on-first-use).
+
+**Keyless signing.** Signing with a short-lived certificate tied to an identity (here: the
+`release.yml` workflow of this repository on a `v*` tag, proved by GitHub's OIDC token) instead of
+a long-lived private key that could be stolen. You verify the identity, not a key. See
+[chapter 2](02-Background#213-release-and-distribution-basics).
 
 ## L
 
@@ -387,7 +484,14 @@ actions. See [chapter 6](06-Data-Model).
 **Lifecycle (operations).** `approve`, `disable`, `enable`, `revoke`; available only on central,
 never over `api@mirafleet`. See [chapter 5](05-Security).
 
+**Linger.** A systemd setting (`loginctl enable-linger dev`) that keeps a user's services running
+when that user is not logged in. Host-mode runners need it. See *user unit* and
+[chapter 2](02-Background#213-release-and-distribution-basics).
+
 ## M
+
+**Master key (secrets key).** The 32-byte key in `MIRAFLEET_SECRETS_KEY` (from `mirafleet central keygen`)
+that encrypts credentials at rest. Never in the database; losing it loses every stored secret.
 
 **MCP (Model Context Protocol).** A standard for an agent harness to discover and call tools,
 spoken as JSON-RPC over stdio. mirafleet's MCP server is `mirafleet mcp` (built in M5). See
@@ -413,7 +517,18 @@ can talk to it. See [chapter 5](05-Security#59-the-workspace-container-boundary)
 
 **Mode (fleet).** `actions` or `workspace`. See [chapter 1](01-What-Is-Mirafleet#14-two-fleet-modes).
 
+**Marketplace (Claude Code).** A catalogue file, `.claude-plugin/marketplace.json`, listing plugins
+and the git tag to fetch each from. mirafleet's is named `mirastacklabs`. See
+[chapter 2](02-Background#213-release-and-distribution-basics) and
+[chapter 10](10-Operations).
+
 ## N
+
+**Name constraint.** A certificate-authority restriction listing the only hostnames it may issue
+certificates for. The broker's per-session CA is limited to that session's credential hosts.
+
+**Nonce.** A number used once. AES-GCM needs a different one per value under the same key; mirafleet
+draws 12 random bytes each time.
 
 **NAT.** Network address translation: a router hides many machines behind one address and blocks
 inbound connections. Outbound-only runners work through it. See
@@ -422,12 +537,22 @@ inbound connections. Outbound-only runners work through it. See
 **nerdctl.** A command-line tool for containerd with Docker-like commands. Alternative to the Docker CLI in the dev
 scripts (`MIRAFLEET_CTR=nerdctl` on a Linux host with containerd). See [chapter 9](09-Dev-Setup-And-Testing).
 
+**nFPM.** The tool that builds the `.deb`, `.rpm` and `.apk` packages from one description (run by
+goreleaser). See [chapter 2](02-Background#213-release-and-distribution-basics).
+
+**npm scope.** The owner prefix of an npm package name: `@mirastacklabs/mirafleet`. Only that
+organisation can publish under it. See
+[chapter 2](02-Background#213-release-and-distribution-basics).
+
 ## O
 
-**Operator.** A registered person: in practice, one Ed25519 key on one machine (alice's laptop)
-that central knows by a name such as `alice`. Operators use fleets; they do not manage central.
-Acme's operators: `alice`, `bob`. They connect with SSH user `operator`, which is a role label
-shared by all of them; it is not the same thing as the operator named `alice`. See
+**One operator per runner.** A host runner is held by the operator with live workspaces on it; another
+operator gets `runner busy, in use by <name>` until the last one ends. See [flow 30](04-Flows#30-open-a-host-workspace).
+
+**Operator.** A registered person: in practice, one Ed25519 key on one machine (durga's laptop)
+that central knows by a name such as `durga`. Operators use fleets; they do not manage central.
+MIRASTACK LABS' operators: `durga`, `kalyan`. They connect with SSH user `operator`, which is a role label
+shared by all of them; it is not the same thing as the operator named `durga`. See
 [chapter 3](03-Architecture).
 
 **Orchestrator.** The agent side of the system as a whole: Claude Code plus its plugin plus
@@ -459,11 +584,22 @@ result says `truncated: true`. See [chapter 5](05-Security#511-prompt-injection-
 **Outbound-only.** All connections start from the runner or operator toward central; nothing
 dials in to a runner. See [chapter 1](01-What-Is-Mirafleet#12-what-mirafleet-does).
 
+**OCI image.** A container image in the open standard format; mirafleet's is `FROM scratch` and is
+published to `docker.io/mirastack/mirafleet` and `ghcr.io/mirastacklabs-ai/mirafleet` with the
+same digest. See *Image (container)* and
+[chapter 2](02-Background#213-release-and-distribution-basics).
+
+**Optional dependency.** An npm dependency that npm installs only if it fits the machine (matching
+`os` and `cpu`) and skips otherwise without error. The mirafleet npm wrapper lists its six
+platform packages this way. See [chapter 2](02-Background#213-release-and-distribution-basics).
+
 ## P
 
 **PRG (post, redirect, get).** After a form `POST` the server answers with a redirect to a normal
 page, so refreshing the browser does not send the form again. Every GUI action does this, except
 the two pages that show a secret once. See [chapter 2](02-Background#212-web-basics-for-the-admin-gui).
+**ptrace.** A Linux system call that lets one process inspect and control another (debuggers use it).
+Blocked against a non-dumpable process.
 
 **Partial index.** A database index that covers only rows matching a condition (for example only
 non-revoked keys), so it can enforce "unique among live rows". See [chapter 6](06-Data-Model).
@@ -510,7 +646,27 @@ operator API. See [chapter 1](01-What-Is-Mirafleet#11-the-problem) and
 **Public key / private key.** The shareable and secret halves of a key pair. See
 [chapter 2](02-Background#21-public-key-cryptography-and-ed25519).
 
+**Protocol level.** One integer saying which wire-protocol version a program speaks: the minor
+version while the major version is 0 (`v0.6.x` is 6). Central accepts its own level and one
+below; upgrade central first, then runners, then operators. Code: `internal/protover`. See
+[chapter 3](03-Architecture#protocol-levels).
+
+**Provenance.** A record of where an artifact came from: which workflow, repository and commit
+built it. GitHub stores it as an *attestation*. See
+[chapter 5](05-Security#513-supply-chain-and-releases).
+
 ## R
+
+**Re-adoption.** After a runner restart, the host executor picks its open sessions and running
+background jobs back up (from session records and each job's `status.json`). See
+[flow 35](04-Flows#35-runner-restart-re-adoption).
+
+**`ref`.** The handle of a saved foreground `bash` output; pass it to `read_output` to page the full text.
+See [flow 32](04-Flows#32-bash-with-full-output-and-paging).
+
+**Rotation (credential).** Replacing a credential's value; central pushes it to holders at once. Opt-in
+`rotate: gitlab_self` lets central rotate a GitLab project token itself. See
+[flow 34](04-Flows#34-credential-assign-delivery-use-and-rotation).
 
 **Rate limit.** A cap on how often something may happen, using a token bucket. See
 [chapter 2](02-Background#28-rate-limiting-token-bucket).
@@ -551,19 +707,36 @@ actions. See [chapter 1](01-What-Is-Mirafleet#13-the-three-roles).
 **runner.yaml.** The runner's own config file written by `runner join` in its data dir (mode
 0600). See [chapter 10](10-Operations).
 
+**Registry (container).** A server that stores container images by name, such as Docker Hub
+(`docker.io`) or GitHub's `ghcr.io`. Not the in-memory runner *Registry* above. See
+[chapter 2](02-Background#213-release-and-distribution-basics).
+
+**Release.** What the project publishes for one git tag: the GitHub release with archives,
+packages, `checksums.txt` and a signature, plus the image, npm packages, Homebrew formula and
+registry entry built from the same tag. See [RELEASING.md](https://github.com/mirastacklabs-ai/mirafleet/blob/main/docs/RELEASING.md).
+
 ## S
 
 **Same-origin policy.** The browser rule that a page may read responses only from its own origin
 (scheme + host + port). It does not stop a page from *sending* requests, which is why CSRF
 defences exist. See [chapter 2](02-Background#212-web-basics-for-the-admin-gui).
 
+**Session CA.** The throwaway certificate authority the broker makes for one workspace session; its key
+exists only in runner memory and its certificate (`ca.pem`) is added to the tools' trust list.
+
 **Session cookie (GUI).** The cookie `__Host-mf_session` holding a random 256-bit token. Central
 keeps only its SHA-256 hash in `gui_sessions`. Flags: `Secure`, `HttpOnly`, `SameSite=Strict`. See
 [flow 25](04-Flows#25-login-and-the-first-request-after-it).
 
-**Setup token.** The one-time secret (`mfs1.…`, valid 24 hours) that lets Dana create the GUI admin
+**Setup token.** The one-time secret (`mfs1.…`, valid 24 hours) that lets aarvee create the GUI admin
 on first start. Central stores its hash and leaves the token in `<data>/gui/setup-token`; it is
 deleted after use. See [flow 24](04-Flows#24-first-start-setup-of-the-gui).
+**Signing oracle.** Something that cannot reveal a key but will sign whatever a caller asks. A forwarded
+ssh-agent is one; mirafleet's restricted agent narrows it to user-auth requests for pinned hosts.
+
+**ssh-agent.** A program holding SSH private keys in memory and signing on request over a Unix socket
+(`SSH_AUTH_SOCK`). mirafleet runs a restricted one (`internal/workspace/sshagent`) per host session:
+`List` and `Sign` only.
 
 **Seam (interface seam).** A Go interface left in the OSS code so an enterprise feature can plug
 in later: `Store`, `AuthProvider`, `PolicyEngine`, `AuditSink`. See
@@ -648,7 +821,26 @@ registration code. See [chapter 2](02-Background#25-totp-style-rotating-codes).
 **Store.** The Go interface for persistence, with domain-level atomic operations; the SQLite
 implementation lives in `internal/store/sqlite`. See [chapter 6](06-Data-Model).
 
+**SBOM (software bill of materials).** A list of every library inside a program with its version,
+published for each archive and package (made by `syft`). See
+[chapter 2](02-Background#213-release-and-distribution-basics).
+
+**Semver (semantic versioning).** `MAJOR.MINOR.PATCH`: patch for fixes, minor for features, major
+for breaking changes. A pre-release adds a suffix such as `-rc.1`. See
+[chapter 2](02-Background#213-release-and-distribution-basics).
+
+**Signature.** Proof, made with a private key, that a holder approved some data; checked with the
+matching public key or certificate. mirafleet signs `checksums.txt` (and images) with cosign. See
+[chapter 5](05-Security#513-supply-chain-and-releases).
+
+**systemd unit.** A file that tells systemd how to run a service: program, user, restart rule and
+sandbox. mirafleet's packages install `mirafleet-central.service`, `mirafleet-runner.service` and
+`mirafleet-runner-workspace.service`. See *user unit* and [chapter 10](10-Operations).
+
 ## T
+
+**TLS interception.** A proxy ending a TLS connection itself, with a certificate the client trusts, so it can
+add or read headers. The broker does it for credential hosts only.
 
 **TOFU (trust on first use).** Accepting a server's key the first time and warning only if it
 changes. mirafleet does **not** use it. See
@@ -676,6 +868,12 @@ time step. mirafleet's registration code is TOTP-style but long and with 60 s st
 **Transaction.** A group of database changes that commit or roll back together. See
 [chapter 2](02-Background#26-sqlite-transactions-and-wal).
 
+**Tag (git).** A permanent name for one commit. A tag `vX.Y.Z` on `main` is what starts a release
+and fixes the version of every channel. See [RELEASING.md](https://github.com/mirastacklabs-ai/mirafleet/blob/main/docs/RELEASING.md).
+
+**Tap (Homebrew).** A GitHub repository of formulas you add yourself:
+`brew install mirastacklabs-ai/tap/mirafleet`. See *formula*.
+
 ## U
 
 **umask.** A per-process mask removing permission bits from newly created files; central uses
@@ -690,7 +888,14 @@ lands as a nobody and workspaces cannot touch each other's files. See
 **Unix domain socket.** A local-only connection endpoint that is a file. See
 [chapter 2](02-Background#211-unix-sockets-file-permissions-and-umask).
 
+**User unit.** A systemd unit in `/usr/lib/systemd/user/` that runs as an ordinary user rather than
+for the whole machine. It normally runs only while that user is logged in, unless *linger* is on.
+Host-mode runners (M7) use one. See [chapter 2](02-Background#213-release-and-distribution-basics).
+
 ## W
+
+**workdir.** Optional `.mirafleet.yaml` field (host fleets only) naming a shared directory
+`<root>/work/<name>` that several sessions use instead of a per-session directory.
 
 **WAL (write-ahead log).** SQLite mode where changes go to a log file first so readers and the
 writer do not block each other. See [chapter 2](02-Background#26-sqlite-transactions-and-wal).

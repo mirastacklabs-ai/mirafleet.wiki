@@ -1,4 +1,4 @@
-> Generated from `docs/` at 267d7fd. Edit the source in the repository, not this page.
+> Generated from `docs/` at 824ce81. Edit the source in the repository, not this page.
 
 # 9. Dev setup and testing
 
@@ -7,6 +7,7 @@ inside containers, and teaches you how the tests are built so you can write your
 
 ## What you will learn
 
+- The M7 tests, `scripts/dev.sh integration-host`, and how to try host mode locally (section 9.17).
 - Why every Go step runs in a container, and how to set that up on macOS (colima) and Linux.
 - What each `scripts/dev.sh` command does, what it costs in time, and how the cache volumes and
   host user ID work.
@@ -25,6 +26,9 @@ inside containers, and teaches you how the tests are built so you can write your
 - The M4 additions: `TestM4Done` (the admin GUI against a real central, over real TLS), the GUI
   security suite, the built-binary smoke test `TestGUIBinary`, `scripts/dev.sh gui-shots`, and how
   to look at the GUI yourself ([9.15](#915-try-it-locally-the-admin-gui)).
+- The M6 additions: `scripts/release.sh` and `m6check`, what `pkgtest`, `installtest`, `image`,
+  `lab`, `npmtest`, `harnesscheck` and `e2e-systemd` each prove, the CI workflows and their safety
+  rules, and the worktree rules ([9.16](#916-testing-distribution-m6)).
 
 ## 9.1 The container-only rule
 
@@ -392,16 +396,20 @@ M3's "done when" sentence in [M3.md](https://github.com/mirastacklabs-ai/mirafle
   the hermetic image of section 9.3. A small `m3Backend` struct holds the differences (the argv that
   means "print my uid", how to count containers), so the two cannot drift apart.
 
+(The operators `alice` and `bob` below, and in the MCP end-to-end test further down, are the names
+used by the test fixtures in the code. They are quoted as they are; the docs' own running example
+is durga and kalyan.)
+
 In order, the scenario:
 
 1. **Set-up.** An injected clock; fleet `dev` in workspace mode with an image allowlist; operators
-   alice and bob; two runners with `concurrent: 1` and *different trusted labels* (`zone=a`,
+   durga and kalyan; two runners with `concurrent: 1` and *different trusted labels* (`zone=a`,
    `zone=b`; the runners also claim a lying label in their heartbeat, which must be ignored).
-2. **Placement and sticky.** alice opens session `s1` with label `zone=a` and lands on the matching
+2. **Placement and sticky.** durga opens session `s1` with label `zone=a` and lands on the matching
    runner; opening `s1` again returns the same workspace with `reused: true` and creates **no** second
    container.
-3. **Ownership.** bob's `exec`, `read_file`, `write_file` and `close` on alice's workspace all get
-   `not_found`; his `workspace.list` is empty; alice's row is untouched.
+3. **Ownership.** kalyan's `exec`, `read_file`, `write_file` and `close` on durga's workspace all get
+   `not_found`; kalyan's `workspace.list` is empty; durga's row is untouched.
 4. **Inside the workspace.** `id -u` is not 0; writing under `/etc` fails (read-only rootfs; in the
    real run the message says "read-only"); a 1.5 MiB file round-trips in 512 KiB chunks with a
    matching SHA-256; a symlink to a host path cannot be read through `read_file`; a network dial
@@ -413,9 +421,9 @@ In order, the scenario:
    start another over the same store: the row persists, runners reconnect, the session is still sticky.
 7. **Reaper.** Move the injected clock past the idle TTL: the untouched `s2` is destroyed (container
    and directory gone, row `closed`); `s1`, used just now, stays.
-8. **Revoke.** Revoking alice closes her workspaces (the next reaper sweep destroys the container;
-   the row is `closed`, with a `workspace.close_all` audit row); bob's workspace on the other runner
-   is untouched. Then revoking runner `rb` marks bob's workspace there **`lost`** (not `closed`:
+8. **Revoke.** Revoking durga closes durga's workspaces (the next reaper sweep destroys the container;
+   the row is `closed`, with a `workspace.close_all` audit row); kalyan's workspace on the other runner
+   is untouched. Then revoking runner `rb` marks kalyan's workspace there **`lost`** (not `closed`:
    central can no longer reach that host, so it cannot prove the container is gone; a
    `workspace.lost` audit row says so). The containers of a revoked runner stay on its host until
    someone runs `mirafleet runner workspace prune` there (chapter 10).
@@ -442,7 +450,7 @@ files, [chapter 8](08-Code-Tour#87-build-tags-and-why).) Time is an injected clo
 `TestM2Done`, so the idle reaper is tested without sleeping. The set-up is: fleet `dev` (workspace
 mode, runners `build-1` and `build-2`) and a guarded actions fleet `prod` (runner `db-1` with
 `tail-logs` and a `noisy` action that prints 200 KiB with colour codes); two operators with their
-own config directories (alice and bob); a project directory whose `.mirafleet.yaml` says
+own config directories (durga and kalyan); a project directory whose `.mirafleet.yaml` says
 `fleet: dev`; a second live context and a dead one; and *only decoy secrets*
 (`ANTHROPIC_API_KEY`, `AWS_SECRET_ACCESS_KEY`) in the servers' environment. Then, as subtests:
 
@@ -460,20 +468,20 @@ own config directories (alice and bob); a project directory whose `.mirafleet.ya
    in any create spec or exec request; `env: {ANTHROPIC_API_KEY: ...}` is refused.
 5. `06_files`: a 1.5 MiB `write_file` becomes two chunks; paged `read_file` calls reassemble to the
    same SHA-256; a default `read_file` is capped.
-6. `07_ownership`: bob using alice's workspace id with `exec`, `read_file` and `workspace_close`
+6. `07_ownership`: kalyan using durga's workspace id with `exec`, `read_file` and `workspace_close`
    gets `not_found` (the same answer as for an id that does not exist), and central writes
    exactly one `denied` audit row for each refusal.
 7. `08_mode_mismatch`: `workspace_open` on the actions fleet and `run_action` on the workspace
    fleet are `conflict`.
 8. `09_cancel`: `notifications/cancelled` for a long `exec` cancels the exec on the runner, and
    the audit outcome is `cancelled`.
-9. `10_idle_on_exit`: closing alice's stdin makes `Serve` return within 5 s and leaves her row
+9. `10_idle_on_exit`: closing durga's stdin makes `Serve` return within 5 s and leaves durga's row
    `open`; a new server gets the other runner; a third gets `unavailable` (both slots used);
    advancing the injected clock past the idle TTL makes the reaper close the first row.
 10. `11_reattach`: two servers started with the same `-session s1`: the second `workspace_open`
     says `reused: true` (no hook involved).
 11. `12_hygiene`: every call that reached central has a start row and an outcome row; no admin
-    method appears in alice's audit; no result contains the config directory, a key fingerprint or
+    method appears in durga's audit; no result contains the config directory, a key fingerprint or
     a decoy value.
 
 Because the servers speak the real protocol and use the real `orch`, a bug in any layer between the
@@ -554,9 +562,9 @@ the last:
 7. `07_revoke_cascade`: with a long `action.run` in flight on `db-1`, a revoke with the wrong typed
    name is refused; with the right one the action ends `cancelled` and the reconnect is refused:
    the same outcome as `TestM2Done`, now started from a browser.
-8. `08_operators`: Show code writes an `operator.code` row without the code in it; alice registers
-   with it; Rotate secret kills the old code; Revoke drops alice's connection.
-9. `09_workspaces`: bob's workspace is listed and Kill makes the fake executor see the destroy.
+8. `08_operators`: Show code writes an `operator.code` row without the code in it; durga registers
+   with it; Rotate secret kills the old code; Revoke drops durga's connection.
+9. `09_workspaces`: kalyan's workspace is listed and Kill makes the fake executor see the destroy.
 10. `10_audit`: filters by source, fleet and action prefix; paging both ways; the CSV export has a
     header, neutralises a `=cmd` cell and is preceded by an `audit.export` row; JSONL parses.
 11. `11_sessions`: a polled (passive) fragment does not extend the idle timer; 31 minutes later the
@@ -852,15 +860,15 @@ mf central runner approve dev/build-1 -data /tmp/c
 mf central runner list -data /tmp/c      # dev/build-1  active  true
 ```
 
-**6. Register an operator, `alice`.** `operator code` prints three labelled lines
+**6. Register an operator, `durga`.** `operator code` prints three labelled lines
 (`code:`, `valid for:`, `host key:`); `sed` keeps only the value after `code:`. The code is only
 valid for its 60-second window, so use it straight away. A separate config directory plays the
-part of alice's laptop:
+part of durga's laptop:
 
 ```bash
 CODE=$(mf central operator code -data /tmp/c | sed -n 's/^code: *//p')
 export MIRAFLEET_CONFIG_DIR=/tmp/op1
-printf '%s\n' "$CODE" | mf mcp login 127.0.0.1:2222 -name alice -code -
+printf '%s\n' "$CODE" | mf mcp login 127.0.0.1:2222 -name durga -code -
 ```
 
 **7. Use it as the operator.** These are the calls an agent would make:
@@ -964,12 +972,12 @@ If the runner exits at start, its message names the failed rule (user namespaces
 `root` not 0700 and root-owned, a forbidden namespace, ...); see
 [10.6](10-Operations#106-troubleshooting).
 
-**4. Register alice and use the workspace.**
+**4. Register durga and use the workspace.**
 
 ```bash
 CODE=$(mf central operator code -data /tmp/c | sed -n 's/^code: *//p')
 export MIRAFLEET_CONFIG_DIR=/tmp/op1
-printf '%s\n' "$CODE" | mf mcp login 127.0.0.1:2222 -name alice -code -
+printf '%s\n' "$CODE" | mf mcp login 127.0.0.1:2222 -name durga -code -
 
 mf mcp api workspace.open '{"fleet":"dev","session":"s1"}'            # note the id
 WS=<the id from the reply>
@@ -991,7 +999,7 @@ mf mcp api workspace.exec "{\"workspace\":\"$WS\",\"argv\":[\"env\"],\"env\":{\"
 mf mcp api workspace.write_file "{\"workspace\":\"$WS\",\"path\":\"../etc/evil\"}" -in /tmp/hello.txt        # refused
 ```
 
-**6. Look from the other side.** Dana lists and kills; the audit log shows start and outcome rows
+**6. Look from the other side.** aarvee lists and kills; the audit log shows start and outcome rows
 with the workspace column; the runner host shows the container and its directory:
 
 ```bash
@@ -1167,6 +1175,268 @@ Things worth trying once you are in:
 
 Stop with `kill $(jobs -p)` and `exit`; the container and `/tmp/c` vanish.
 
+## 9.16 Testing distribution (M6)
+
+M6 adds a second family of checks: not "does the code work" but "does what we ship install and
+run". They follow the same container-only rule as the rest of this chapter, through
+`scripts/release.sh` instead of `scripts/dev.sh` (code tour: [8.12](08-Code-Tour#812-the-release-tooling-m6)).
+Scenario: sid has changed a packaging script and wants to know whether the `.deb` still installs.
+
+### One command: `m6check`
+
+`scripts/release.sh m6check` runs everything in order, stops at the first failure, prints one
+summary line (`m6check: OK (N steps passed)` or `m6check: FAIL at <step>`) and always cleans up:
+
+`fmt vet build test cross licenses vuln lint-sh lint-actions snapshot relgen pkgtest installtest
+image lab npmtest harnesscheck`
+
+The slow privileged `integration` run is not part of it; CI runs that. While iterating, run one
+target at a time (`scripts/release.sh pkgtest`), and skip steps CI already covers with
+`MIRAFLEET_M6CHECK_SKIP="cross licenses"` (skipped steps are listed in the summary). It is
+expensive, so run it once, not after every edit.
+
+### What each target proves
+
+| Target | Script | Proves |
+|---|---|---|
+| `snapshot` | `.goreleaser.yaml` via the tools image | goreleaser builds every asset (archives, packages, checksums, SBOMs) with signing and publishing skipped. Later targets use its output in `dist/`. |
+| `pkgtest` | `scripts/release/pkgtest.sh` | The `.deb`, `.rpm` and `.apk` install in `debian:12`, `ubuntu:24.04`, `rockylinux:9` and `alpine:3` containers: user `mirafleet`, directories, file modes (`central.env` is 0600 root), `mirafleet version`, `systemd-analyze verify` on the units, and that upgrade, remove and purge keep the data and the user. A missing format is reported as SKIP. |
+| `installtest` | `installtest.sh`, `installtest.ps1` | `install.sh` against a fake release served over HTTPS inside a container. A tampered archive, an archive missing from `checksums.txt`, no SHA tool and a wrong architecture are all refused. The cosign cases use a stand-in `cosign` that accepts only the expected identity and issuer, so they prove the script passes and enforces those values; real keyless signing is covered by the release rehearsal. The PowerShell twin runs on Windows in CI. |
+| `image` | `imagetest.sh` | The OCI image builds (no push); `central init` then `run` on random ports; `docker exec ... fleet list` works; there is no shell in the image; the user is 65532; the GUI answers over TLS with the logged fingerprint. |
+| `lab` | `labtest.sh` | `deploy/compose/lab` end to end: join, approve, `mcp login`, an action, the GUI login page, then `compose down -v`. Ports bind to `127.0.0.1` only. |
+| `npmtest` | `npmtest.sh` | `relgen npm` output packs; no lifecycle scripts; `os`/`cpu` fields; `mcpName`; the launcher test (`npm/mirafleet/test/launcher.test.js`, `node --test`); and `npx` of the local tarballs runs `version` and an MCP `initialize`. |
+| `harnesscheck` | `harnesscheck.sh` | The six harness snippets parse, command copies equal the shared body, files are LF. |
+| `e2e-systemd` | `e2e-systemd.sh` | Real systemd as PID 1 in a throwaway privileged container: install the `.deb`, run central and an actions runner as the shipped units, join, approve, `mcp login`, `action.run`, one MCP `tools/call`, the GUI checks, and removal that keeps the data. Run by CI; needs a snapshot first. |
+
+Two details worth knowing. **Real signing cannot be tested locally**: keyless signing needs a
+GitHub OIDC identity, which only a real workflow run has. That is why the first release is
+rehearsed as an `-rc.1` tag ([10.12](10-Operations#1012-install-upgrade-and-verify-by-channel-m6)).
+**Everything is labelled** `org.mirastacklabs.mirafleet.release=1`, so `scripts/release.sh clean`
+removes the images, containers, volumes and `dist/` that a run left behind.
+
+<!-- verify: pkgtest/e2e-systemd host-mode parts (user unit with `systemd-analyze --user`, dev and qa runners, backup-on-upgrade) are late-lane L3 and not built on m6-now -->
+
+### The CI workflows
+
+| Workflow | When | Jobs |
+|---|---|---|
+| `gate.yml` | push, PR | `fmt-vet`, `build`, `test-race`, `test-nocgo`, `cross`, `licenses`, `integration`, and the roll-up job `gate` (the required check). |
+| `ci.yml` | push to `main`, PR | `vuln`, `lint` (shellcheck, actionlint), `dist` (snapshot, then pkgtest, installtest, image, lab, npmtest, harnesscheck), `e2e-systemd`. |
+| `orchestrator.yml` | push, PR | One job on `windows-latest` and `macos-latest`: the operator-side packages (including `./integrations/...`, so CRLF mistakes show up), `install.ps1`, the npm launcher, `brew style`. |
+| `dco.yml` | PR | Every commit has a `Signed-off-by:` trailer matching its author ([11.9](11-Contributing#119-releasing-the-dco-and-new-package-formats-m6)). |
+| `release.yml` | tag `v*` | `verify`, `build`, `draft`, `publish-release`, `image`, `npm`, `brew`, `mcp-registry` ([11.9](11-Contributing#119-releasing-the-dco-and-new-package-formats-m6)). |
+
+Safety rules every workflow follows: `permissions: contents: read` unless a job needs more; no
+secrets on pull requests; never `pull_request_target` (it would run PR code with secrets);
+third-party actions pinned by commit SHA; untrusted text such as a branch name never pasted into
+a `run:` script. The required checks on `main` are `gate`, `licenses`, `lint`, `dco` and both
+`orchestrator` jobs; the slow ones (`integration`, `dist`, `e2e-systemd`) are checked by the
+release `verify` job on the exact commit being tagged.
+
+### The worktree rules
+
+M6 was built in its own git **worktree** (a second checkout of the same repository in another
+directory, here `mirafleet-m6` on branch `m6-now`) so that several people and agents could work
+in parallel without stepping on one another. The rules that kept it safe apply to any parallel
+work:
+
+- Work only in your worktree, on your branch. Stage files **by name**, never `git add .` or
+  `-A`, because another worker may have changed other files in the same tree.
+- Every Go and tool step goes through `scripts/dev.sh` or `scripts/release.sh`, one target per
+  call. Run only the tests of the packages you touched; the full gate runs in CI.
+- Never touch a live app, real hosts or real data. Tests use ephemeral ports, `t.TempDir()` and
+  keys made at test time.
+- At most one background waiter per long run, and its loop must also end on failure or when the
+  job dies, never only on success. Kill containers you started before you finish.
+- Never push, rebase or force-push unless asked; do not add a `Signed-off-by:` trailer for
+  someone else (section 11.9 explains why).
+- **The design is the contract.** If code differs from `docs/M*.md` in any user-visible way
+  (names, flags, layout, limits, errors), change the code or update the plan in the same commit
+  and say so. The docs are written from the plan in parallel, so a silent change makes them lie.
+## 9.17 The M7 acceptance tests
+
+M7's promise is: an agent on the Mac works on a remote VM, the code and the commands stay on the
+VM, and no secret reaches the agent. Two tests prove it, one that runs in every `scripts/dev.sh
+test` and one that needs a real Linux user setup. As with M3, the first uses a fake for the part
+that needs the OS and the second uses the real thing.
+
+### `TestM7Done`: the fast one (`internal/central/m7_done_test.go`)
+
+It follows [docs/M7.md section 7.1](https://github.com/mirastacklabs-ai/mirafleet/blob/main/docs/M7.md). It starts a real central in process (SQLite, the
+registry, the service, an SSH listener on an ephemeral port, the admin socket), **two host-mode
+runners** running the real runner code (credential holder, per-session wiring, events) over
+`m7Host`, a stand-in for the host executor built on `internal/workspace/fake`, a third, guarded
+runner, and two MCP servers (`mcpserver.Serve` over `io.Pipe`, one `orch` each) for the operators
+`ann` and `bob` (these are the names the test code uses; they stand for two operators such as
+durga and kalyan). The clock is injected. The secrets are **decoys** generated at test time (random
+tokens, a fresh SSH key), so the test can search for their exact bytes everywhere. Helpers live in
+`m7_helpers_test.go`, shared steps in `m7_steps_test.go`.
+
+The subtests are numbered like the checks in M7.md:
+
+1. `01_credentials`: set through the admin socket (no method ever returns the value), list is
+   masked, assign to one runner and to a fleet, each runner receives exactly its effective set,
+   unassign removes it at once, an operator's `runners.list` shows names, kinds, hosts and status
+   only, central refuses to start with the wrong key, `rekey` works.
+2. `02_placement`: `workspace_open` needs every requested credential; narrowing works; widening is
+   refused.
+3. `03_tool_parity`: every file tool against golden results (edit uniqueness, `multi_edit`
+   atomicity, grep modes with `.gitignore`, glob order, notebook edit, an image returned as image
+   content).
+4. bash: the cwd persists; the timeout; a 5 MiB output is cut with counts and a `ref`;
+   `read_output` pages it exactly.
+5. Background shells: start, incremental `bash_output`, runner restart (the job is still running),
+   kill; the idle reaper skips a busy session.
+6. Directories: close keeps the directory, reopen reattaches, `workdir` is shared, the cleanup
+   warning and then deletion happen on the injected clock, `delete: true` deletes.
+7. Transfer confinement: a symlink out, `.git/config`, `.env` and `id_ed25519` are refused; the
+   downloaded file is 0644.
+8. Events are aggregated with source `runner`; a flood produces `events.dropped`.
+9. **Hygiene:** the decoy bytes are absent from every MCP result, audit row, log line, heartbeat,
+   GUI page and from the SQLite file; no admin method is reachable on `api@`.
+10. One operator per runner: `bob`'s open on a runner `ann` holds is refused, placement skips it, and
+    after `ann`'s last workspace closes (and separately after an idle reap) `bob` gets it; a
+    replacing runner connection writes `runner.replaced`.
+11. A guarded host fleet: mutating tools without `confirm` are refused, with the fleet name accepted.
+12. Central rotation: a `rotate: gitlab_self` credential near expiry is rotated against an
+    `httptest` GitLab and every assigned runner gets the new value; an unreachable GitLab is
+    audited and the old value keeps working.
+<!-- verify: the file currently registers 01_credentials..03_tool_parity; steps 4-12 are being added (S17). Re-check names against internal/central/m7_done_test.go -->
+
+Run it alone with `scripts/dev.sh go test -race -run TestM7Done ./internal/central/`. Like
+`TestM5Done`, the steps share state, so a failing step stops the later ones (the log says so).
+
+What `m7Host` cannot show: real processes, `/proc`, the broker on a real TLS connection, ownership
+by real Unix users. That is the second test's job.
+
+### `TestM7DoneIntegration`: the real one (`m7_done_integration_linux_test.go`, tags `linux && integration`)
+
+It follows M7.md section 7.2. It starts the **real binary** (`MIRAFLEET_TEST_BIN`) as central and as
+two runners that run as two real Unix users, `dev` and `qa`, each enrolled with its own token. A
+fake GitLab (`internal/testfake/gitlab`) plays the corporate server on a non-loopback address with
+a test CA: Git over HTTPS (`git http-backend` behind `net/http/cgi`), Git over SSH (`x/crypto/ssh`
+running `git-upload-pack` and `git-receive-pack`), and an OCI registry that demands the token
+exchange. Keys and tokens are generated at test time. It checks, through the MCP `bash` tool:
+
+1. `git clone` over SSH and over HTTPS with **plain URLs** (no token in the URL), and a registry
+   pull through the broker.
+2. An edit, a three-minute background build, a runner restart in the middle, `bash_output`
+   tailing, and completion.
+3. Commit and push over both remotes; the fake GitLab records the deploy key and the token.
+4. A **leak scan as `dev`**: the decoy bytes are in no readable file and in no
+   `/proc/*/environ` or `cmdline`; `/proc/<runner>/mem` and `environ` are unreadable and a
+   `ptrace` attach is refused (the runner is non-dumpable); `git credential fill` and
+   `GIT_TRACE_CURL=1` show nothing; `ssh-add -L` lists only the public key; `ssh-keygen -Y sign`
+   through the agent is refused; SSH to an unpinned host key is refused; an HTTPS host without a
+   credential shows its real certificate. `grep` gives the same answer with and without `rg` on
+   `PATH`. The known gap (a same-user process can read the runner's enrolment key) is **not**
+   tested as closed.
+5. Isolation between the two runner users: `qa`'s tools cannot read `dev`'s directories, sockets or
+   broker, and the other way round; `workspace_close` kills the session's processes and keeps the
+   directory.
+6. Central's audit has aggregated `credential.use` rows and the database file has no secret bytes.
+
+The test skips itself unless `MIRAFLEET_TEST_BIN`, `MIRAFLEET_TEST_FAKE_IP` and
+`MIRAFLEET_TEST_RUNNER_USERS` are set and the process is root (it must start the two runners as
+other users). `MIRAFLEET_TEST_M7_BUILD_STEPS` shortens the three-minute build for development.
+
+### `scripts/dev.sh integration-host`
+
+```bash
+scripts/dev.sh integration-host
+```
+
+What it does, in order (read the comments in `scripts/dev.sh`):
+
+1. Builds the test binaries with `-tags integration` and the `mirafleet` binary (static,
+   `CGO_ENABLED=0`) in the pinned Go image, into the volume `mirafleet-itest-host-bin`.
+2. Starts a **throwaway, non-privileged** container of the same image (Debian bookworm already has
+   `git` and `openssh-client`), as root inside it, installs `ripgrep` (best effort, so grep is also
+   tested with `rg`), creates the users `dev` and `qa` with 0700 homes, and maps the container's
+   own non-loopback address to `gitlab.test` and `registry.gitlab.test` in `/etc/hosts`.
+3. Runs `TestM7DoneIntegration` (and the fake GitLab's own tests) there.
+
+It needs neither containerd nor `--privileged`, unlike `scripts/dev.sh integration` for M3. The
+container is `--rm`, so users, directories and keys vanish with it. It costs several minutes (the
+build alone takes three). The CI workflow runs it as the job `integration-host`. Do not run it
+while another gate is using the machine; locally run the scoped `TestM7Done` and the package tests
+while you work.
+
+### Try host mode locally (no VM needed)
+
+The walkthrough of [9.11](#911-try-it-locally-central-runner-and-operator-in-one-container) works
+for host mode too, because a host runner needs no containerd and no root: it refuses to run as
+root, and the `scripts/dev.sh shell` container runs as your unprivileged user. Open the shell, build
+`mf` as in 9.11 steps, and then:
+
+```bash
+# 1. central, with a secrets key (needed once any credential is stored)
+export MIRAFLEET_SECRETS_KEY=$(mf central keygen 2>/dev/null | sed 's/^MIRAFLEET_SECRETS_KEY=//')
+mf central init -data /tmp/c -listen 127.0.0.1:2222
+mf central run -data /tmp/c -listen 127.0.0.1:2222 &
+sleep 1
+
+# 2. a host-mode fleet and a runner
+mf central fleet create dev -data /tmp/c -mode workspace -executor host
+TOKEN=$(mf central token create -fleet dev -data /tmp/c)
+printf '%s\n' "$TOKEN" | mf runner join 127.0.0.1:2222 -name vm1-dev -data /tmp/r -token -
+cat > /tmp/workspace.yaml <<'EOF'
+executor: host
+concurrent: 4
+host:
+  root: /tmp/work
+EOF
+mkdir -p /tmp/work && chmod 700 /tmp/work
+mf runner run -data /tmp/r -workspace /tmp/workspace.yaml &
+mf central runner approve dev/vm1-dev -data /tmp/c
+
+# 3. a credential (here a fake token; use a real one only on a throwaway server) and its assignment
+printf 'not-a-real-token\n' | mf central credential set gl-token -kind https-token -hosts gitlab.example.com -user oauth2 -auth basic -data /tmp/c
+mf central credential assign gl-token -runner dev/vm1-dev -data /tmp/c
+mf central credential list -data /tmp/c          # masked: no value anywhere
+
+# 4. register durga (as in 9.11) and use the tools as an agent would
+mf mcp api workspace.open '{"fleet":"dev","session":"try1"}'
+```
+
+Then call `workspace.exec` with `{"argv":["bash","-lc","pwd; id -un"]}` and the workspace id the
+open returned, and look at what the runner created: `ls -la /tmp/work/sessions/` and
+`ls -la /tmp/.local/state/mirafleet/sessions/` (the `HOME` in that container is `/tmp`). Close the
+workspace with `workspace.close`, list the directories again (they are still there), and run
+`mf runner host prune -older-than 1s -root /tmp/work` (without `-older-than` the 30-day default finds nothing yet; this is a dry run; `-root` is the `host.root` of the runner's `workspace.yaml`) and then with `-yes`. To see what a
+real MCP client sees, point it at `mf mcp serve` as in [9.14](#914-try-it-locally-the-mcp-server-and-the-claude-code-plugin);
+the 24 tools appear in `tools/list`.
+<!-- verify: exact flags of `central fleet create -executor host`, `runner host prune -root` and the location of the state dir; try the block once in scripts/dev.sh shell before release -->
+
+To try Git with credentials end to end you need a Git server whose host is reachable from the
+runner and a CA the VM trusts; the easiest way is to read `internal/testfake/gitlab`, which
+is exactly that server in a test, rather than build one by hand.
+
+### Common failures in the M7 tests
+
+| Symptom | Likely cause |
+|---|---|
+| `TestM7DoneIntegration` is skipped | The three `MIRAFLEET_TEST_*` variables are unset or you are not root; run it through `scripts/dev.sh integration-host`. |
+| `refusing to run as root` from a runner | A host-mode runner must be an ordinary user; start it with `su`, `setpriv` or a systemd `User=`. |
+| `central refuses to start` after a test sets a different key | The key check does not match the stored secrets; the test is meant to show that. |
+| The leak scan finds the decoy | A real leak. Do not edit the decoy; find which layer (`runner`, `service`, `gui`, audit) printed the value and fix that. |
+| `ripgrep` warning in the log | The container could not reach the network; the test continues and checks the Go grep only. |
+
+### Check your understanding (M7)
+
+1. Why are the secrets in `TestM7Done` decoys generated at test time?
+2. Why does `integration-host` need root inside its container although runners refuse root?
+3. Which things can `m7Host` not show?
+
+<details>
+<summary>Answers</summary>
+
+1. The test searches for their exact bytes in every output; real secrets must never be in tests.
+2. The test must create the users `dev` and `qa` and start each runner as that user.
+3. Real processes, `/proc`, ptrace refusal, real TLS through the broker, Unix isolation between users.
+
+</details>
+
 ## Check your understanding
 
 1. Why does `scripts/dev.sh test` run the test suite twice?
@@ -1194,6 +1464,11 @@ Stop with `kill $(jobs -p)` and `exit`; the container and `/tmp/c` vanish.
     same SQLite file. What claim does that prove?
 13. In `TestM4Done` the clock is an offset that the test advances. Why is it injected into the
     service as well as the GUI?
+14. `installtest` uses a stand-in `cosign`. What does that prove, and what does it not?
+15. Name three rules from the worktree list that protect other people's work, and say why `git
+    add -A` breaks one of them.
+16. Which target would catch a `.deb` that leaves `central.env` world-readable, and which one
+    would catch an image that contains a shell?
 
 <details>
 <summary>Answers</summary>
@@ -1244,5 +1519,13 @@ Stop with `kill $(jobs -p)` and `exit`; the container and `/tmp/c` vanish.
 13. Session expiry is decided in the service (`GUIAuthenticate` compares with `s.now()`), so
     advancing only the GUI's clock would change nothing. One offset clock shared by both means
     "31 minutes later" is real for the check that matters, and the test never sleeps.
+14. It proves `install.sh` passes the exact certificate identity and OIDC issuer to cosign and
+    refuses when verification fails. It does not prove that Sigstore signs anything: real keyless
+    signing needs a GitHub OIDC identity, so the `-rc.1` rehearsal covers it.
+15. Any three of: work only in your worktree; stage files by name; do not rebase or force-push;
+    no pushing unasked; one background waiter; do not touch live data. `git add -A` would stage
+    files another worker changed in the same tree and commit them under your message.
+16. `pkgtest` (it checks file modes) and `image` (it checks there is no shell and that the user
+    is 65532).
 
 </details>

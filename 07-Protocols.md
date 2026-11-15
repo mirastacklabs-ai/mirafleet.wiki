@@ -1,9 +1,10 @@
-> Generated from `docs/` at 267d7fd. Edit the source in the repository, not this page.
+> Generated from `docs/` at 824ce81. Edit the source in the repository, not this page.
 
 # 7. Protocols
 
 ## What you will learn
 
+- The M7 additions: the 24 MCP tools (the fifteen Claude Code parity tools), background jobs, the `Ref` output paging, and the admin-only credential methods (section 7.14).
 - Which SSH users and channels exist, and who may open what.
 - The exact bytes of a message: the 4-byte length prefix, the JSON envelope, and a hex example.
 - Every method with a real request and response: operator methods, admin methods on the local
@@ -22,6 +23,8 @@
 - The M4 additions: two new admin methods (`gui.reset_admin`, `fleet.set_confirm`), the filters
   of `audit.list` (section 7.6), and the one place where mirafleet speaks HTTP instead of SSH:
   the admin GUI's routes table (section 7.14).
+- The M6 additions: the **protocol level** and the version-skew rule (central accepts N and N-1,
+  upgrade central first), the exact refusal texts, and what is wired and what is not (section 7.15).
 
 Unfamiliar terms (SSH channel, global request, framing, envelope) are in the
 [glossary](Glossary). The code is `internal/api` (framing, envelope, DTOs, limits),
@@ -29,10 +32,10 @@ Unfamiliar terms (SSH channel, global request, framing, envelope) are in the
 `internal/central` (server side) and `internal/apiclient` (client side).
 
 All examples use the running example: central at `central.example.com:2222`, fleets `dev` and
-`prod`, runners `build-1` (in `dev`) and `db-1` (in `prod`), operators `alice` and `bob`, and
-Dana, the admin who uses the local admin socket. Tokens and codes are obviously fake (the secret
+`prod`, runners `build-1` (in `dev`) and `db-1` (in `prod`), operators `durga` and `kalyan`, and
+aarvee, the admin who uses the local admin socket. Tokens and codes are obviously fake (the secret
 and host-key-hash placeholders are exactly 43 characters long, like the real ones). Timestamps
-are made up. M1 to M5 are done (M6, release, is not); everything here is implemented, except where
+are made up. M1 to M5 are done, M7 (host mode) is built, and M6 (release) is in progress and unreleased; everything here is implemented, except where
 a paragraph says "planned". Workspace ids are 32 lowercase hex characters; the examples use
 `3f9a6c1e5b7d4820a1c3e5f708192a4b`.
 
@@ -148,7 +151,7 @@ Rules (`internal/api/frame.go`, `ReadFrame` / `WriteFrame`):
 
 ### A hex example
 
-The numbers below are the same as in the picture. Alice's client sends `hello`. The JSON is:
+The numbers below are the same as in the picture. Durga's client sends `hello`. The JSON is:
 
 ```
 {"v":1,"id":"1","method":"hello"}
@@ -293,7 +296,7 @@ Request:
 ```
 Response:
 ```json
-{"v":1,"id":"a1b2c3d4e5f60718","result":{"operator":"alice","versions":[1],"server":"mirafleet"}}
+{"v":1,"id":"a1b2c3d4e5f60718","result":{"operator":"durga","versions":[1],"server":"mirafleet"}}
 ```
 `client` is an optional hint of at most 32 printable ASCII characters. It is **logged, not
 trusted** (a longer or non-printable hint is silently dropped).
@@ -393,16 +396,16 @@ If the runner itself reports that the action timed out (the action's own `timeou
 ### Workspace methods (M3)
 
 Six more operator methods drive workspaces. They exist only on `api@mirafleet` (the admin socket
-does **not** serve them: Dana manages workspaces with the admin methods in section 7.6, she never
+does **not** serve them: aarvee manages workspaces with the admin methods in section 7.6; the admin never
 runs commands in them). All six go through the same policy check as every other method, plus a
 direct check that the caller is an *operator*. They only work on a fleet in `workspace` mode;
 `action.run` on such a fleet, and `workspace.*` on an actions fleet, answer `conflict`.
 
 Ownership is the main rule: every call that names a `workspace` loads the row and requires that
 the caller is its owner. Anyone else, and any unknown or malformed id, gets the **same**
-`not_found`. bob cannot even learn that alice's workspace exists.
+`not_found`. kalyan cannot even learn that durga's workspace exists.
 
-The running example: alice's agent works in fleet `dev`, session `s1` (see the
+The running example: durga's agent works in fleet `dev`, session `s1` (see the
 [M3 flow diagrams](https://github.com/mirastacklabs-ai/mirafleet/blob/main/docs/guide/diagrams/README.md): `workspace-open.svg` and `workspace-exec.svg`).
 
 #### `workspace.open`
@@ -652,15 +655,15 @@ merged on the server. Workspaces that already exist keep the spec they were open
 {"v":1,"id":"13","method":"workspace.admin_list","params":{"fleet":"dev"}}
 {"v":1,"id":"13","result":{"workspaces":[{"id":"3f9a6c1e5b7d4820a1c3e5f708192a4b","fleet":"dev",
  "runner":"build-1","session":"s1","image":"docker.io/library/golang@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
- "state":"open","operator":"alice","created":"2026-11-13T09:41:07.512Z",
+ "state":"open","operator":"durga","created":"2026-11-13T09:41:07.512Z",
  "last_used":"2026-11-13T09:44:50.101Z","expires":"2026-11-20T09:41:07.512Z"}]}}
 {"v":1,"id":"14","method":"workspace.kill","params":{"id":"3f9a6c1e5b7d4820a1c3e5f708192a4b"}}
 {"v":1,"id":"14","result":{"state":"closed"}}
 ```
 `workspace.kill` destroys the workspace on its runner. If the runner is offline the state comes
 back `closing`: the row keeps its slot and the reaper finishes the job when the runner returns.
-`workspace.admin_list` shows live and recent workspaces of every operator, which is how Dana
-finds a session to kill. Dana can see and kill workspaces but has **no** method to read or write
+`workspace.admin_list` shows live and recent workspaces of every operator, which is how aarvee
+finds a session to kill. aarvee can see and kill workspaces but has **no** method to read or write
 inside one.
 ```json
 {"v":1,"id":"2","method":"token.create","params":{"fleet":"prod","labels":{"role":"db"},"approve":false,"uses":1,"ttl_s":86400}}
@@ -694,20 +697,20 @@ inside one.
 ```json
 {"v":1,"id":"8","method":"operator.list"}
 {"v":1,"id":"8","result":{"operators":[
- {"name":"alice","fingerprint":"SHA256:EXAMPLE_ALICE_FP","status":"active","last_seen":"2026-11-13T09:40:12.004Z"},
- {"name":"bob","fingerprint":"SHA256:EXAMPLE_BOB_FP","status":"revoked"}]}}
+ {"name":"durga","fingerprint":"SHA256:EXAMPLE_DURGA_FP","status":"active","last_seen":"2026-11-13T09:40:12.004Z"},
+ {"name":"kalyan","fingerprint":"SHA256:EXAMPLE_KALYAN_FP","status":"revoked"}]}}
 ```
 ```json
-{"v":1,"id":"9","method":"operator.revoke","params":{"name":"bob"}}
+{"v":1,"id":"9","method":"operator.revoke","params":{"name":"kalyan"}}
 {"v":1,"id":"9","result":{}}
 ```
 ```json
 {"v":1,"id":"10","method":"audit.list","params":{"since_id":1040,"limit":2}}
 {"v":1,"id":"10","result":{"events":[
- {"id":1041,"time":"2026-11-13T09:41:07.512Z","source":"api","actor_kind":"operator","actor":"alice",
+ {"id":1041,"time":"2026-11-13T09:41:07.512Z","source":"api","actor_kind":"operator","actor":"durga",
   "remote":"203.0.113.7:51514","fleet":"prod","runner":"db-1","subject":"tail-logs","action":"action.run",
   "params":{"lines":"200"},"outcome":"start","request_id":"9f1c0a5be2d84c7790a1b3c4d5e6e07a"},
- {"id":1042,"time":"2026-11-13T09:41:07.561Z","source":"api","actor_kind":"operator","actor":"alice",
+ {"id":1042,"time":"2026-11-13T09:41:07.561Z","source":"api","actor_kind":"operator","actor":"durga",
   "remote":"203.0.113.7:51514","fleet":"prod","runner":"db-1","subject":"tail-logs","action":"action.run",
   "outcome":"ok","exit_code":0,"duration_ms":41,"request_id":"9f1c0a5be2d84c7790a1b3c4d5e6e07a"}]}}
 ```
@@ -771,8 +774,8 @@ Both clients pin central's host key from the credential before sending it
 ```json
 {"v":1,"id":"r1","method":"enroll.register","params":{
  "code":"mfr1.EXAMPLECODEEXAMPLECODEEXAM.EXAMPLE_HOSTKEY_HASH_NOT_REAL_EXAMPLE_HOSTK",
- "name":"alice"}}
-{"v":1,"id":"r1","result":{"operator":"alice","status":"active"}}
+ "name":"durga"}}
+{"v":1,"id":"r1","result":{"operator":"durga","status":"active"}}
 ```
 
 ### Enrol failures
@@ -1447,7 +1450,7 @@ a close, the server forgets the binding, so the next `exec` opens a fresh worksp
 
 ## 7.14 The admin GUI's HTTP routes (M4)
 
-Everything above is SSH. The admin GUI is the one HTTP surface. It is for **Dana in a browser**,
+Everything above is SSH. The admin GUI is the one HTTP surface. It is for **aarvee in a browser**,
 not for agents: it has no JSON API, and it never carries a request from an operator or a runner.
 Pages are server-rendered HTML (`html/template`); a small vendored library, **htmx**, swaps
 HTML **fragments** into a page so a table can refresh without a full reload ([chapter
@@ -1531,19 +1534,313 @@ The GUI's own limits (all in `internal/gui` unless noted):
 | `service.GUIMaxSessionsPerAdmin` | 16 | Oldest session evicted when a 17th is created. |
 | `service.GUISetupTTL` | 24 h | Setup token lifetime. |
 
+## 7.15 Protocol levels and version skew (M6)
+
+Until M6 nothing said what happens when a runner is newer or older than central. Real fleets are
+never upgraded in one instant: at MIRASTACK LABS aarvee upgrades central at 09:00, raj upgrades
+`build-1` at 09:10, and `db-1` stays on the old version until Friday because it is busy. M6 therefore defines a **protocol
+level** (see the [glossary](Glossary)) and one rule about it. The rule lives in a small, pure
+package: `internal/protover`.
+
+### The level
+
+The protocol level is **one integer**. While mirafleet is at version 0.x it is the release's
+minor version: v0.6.0, v0.6.3 and `v0.6.0-rc.1` are all level 6. From 1.0 it is the major
+version (v1.4.2 is level 1). Patch and pre-release parts never matter, because they never change
+the wire format. `protover.Current` is the level of this build (6); `protover.Parse`,
+`Version.Level` and `LevelOf` turn a version string into a level. `relgen bump` and `relgen check`
+(section [8.12](08-Code-Tour#812-the-release-tooling-m6)) keep `Current` equal to the level of
+the release tag, so a release cannot ship with a stale number.
+
+Why one integer and not "any change is compatible"? A number is something a program can compare
+in one line and a human can say in one sentence ("you are on 4, I need 5 or 6"). Why the minor
+version in 0.x? Under semantic versioning (see the [glossary](Glossary)), 0.x makes no
+compatibility promise, so we treat each minor release as a possible protocol change; after 1.0
+only a major release may break compatibility, so the major version is the level.
+
+### The rule
+
+**Central at level N accepts runners and orchestrators at level N and N-1. Anything else is
+refused.** `protover.Accepts(central, peer)` is `peer >= 1 && (peer == central || peer ==
+central-1)`. Level 0 means "missing": an old development build that never sent a level. It is
+always refused.
+
+| Central | Peer | Result |
+|---|---|---|
+| 6 | 6 | accepted |
+| 6 | 5 | accepted (one behind: upgrade the peer soon) |
+| 6 | 4 | refused: the peer is too old |
+| 6 | 7 | refused: the peer is newer than central |
+| 6 | missing (0) | refused |
+
+The two directions need different advice, so `protover.Check(role, name, central, peer)` returns
+an error whose text names who must upgrade. These are the texts the design pins:
+
+```text
+runner `db-1` is protocol 4, central needs 5 or 6: upgrade mirafleet on that runner
+central is protocol 6, this runner is 7: upgrade central first
+```
+
+(`role` is `runner` or `orchestrator`; with no name the subject reads "this runner". At level 1
+the "needs" part is just `1`.)
+
+**Upgrade order follows from the rule: central first, then runners, then operators.** See what
+goes wrong in the other order: if raj upgrades `db-1` to level 7 first, central (still 6)
+refuses it with "upgrade central first", and `db-1` is offline until central catches up. In the
+documented order a not-yet-upgraded runner is at N-1 and keeps working.
+
+### The 0.x to 1.x break
+
+The level restarts at 1 with v1.0, so a bare comparison could mistake 0.1 for 1.x.
+`protover.CheckVersions(role, name, centralVersion, peerVersion)` first refuses any mix of 0.x and
+1.x with `protover.MixedMajorMessage` ("mixed 0.x and 1.x: upgrade everything to 1.x, central
+first") and only then compares levels. A 1.x central therefore does not accept 0.x peers. This is
+a deliberate one-time break, to be called out in the 1.0 release notes.
+
+### Wiring: what is built and what is not
+
+On this branch `internal/protover` exists with its table tests, but it is **not yet wired** into
+the SSH handshake (its package comment says so). The design (docs/M6.md section 2.2, step L2,
+after M7 lands) is:
+
+- **Runners:** the `heartbeat@mirafleet` payload gains a `proto` field (additive, so old
+  receivers ignore it). Central checks it on the first heartbeat. On a mismatch it sends a
+  `refused@mirafleet` message with the text above, writes an audit row `runner.refused_version`
+  and closes the connection. The runner logs the message and backs off to its **maximum**
+  reconnect interval, because a fast retry loop against a permanent refusal would hammer central.
+- **Operators:** `hello` carries `proto` in its params and its result. `internal/orch` turns a
+  refusal into a tool error with the same message, and `mcp login` prints it.
+
+<!-- verify: L2 wiring (heartbeat proto, refused@mirafleet, audit action runner.refused_version, hello proto) is decided but not built on m6-now; check every name against internal/{api,transport,central,runner,orch} after L2 -->
+
+Until L2 lands, skew between builds is unchecked and the section 7.12 rules are all there is.
+
+Where else does the version show up? The release build stamps the binary (`-X main.version=...`).
+`go install ...@v0.6.0` has no such stamp, so `cmd/mirafleet/version_buildinfo.go` reads the module
+version from `debug.ReadBuildInfo` when the stamp is missing, and `mirafleet version` prints
+`v0.6.0` either way. A plain source build prints `dev`.
+
+## 7.16 Developer workspaces (M7): tools, jobs, credentials
+
+M7 lets an agent on the orchestrator's Mac work on a remote VM as if the VM were its laptop. The
+design is [docs/M7.md](https://github.com/mirastacklabs-ai/mirafleet/blob/main/docs/M7.md); this section is the wire-level view. Plain-language story first:
+the **model** (inference) stays on the Mac; every **tool call** runs on the VM; the **secrets**
+(an SSH key, a GitLab token) live on central and reach the VM's memory, never the model. Terms
+(host mode, credential, broker, ssh-agent, background job, `Ref`) are in the [glossary](Glossary).
+
+Everything below follows the rules of the rest of this chapter: strict v1 envelope, exact-case
+keys, size limits, body frames for bytes. The new DTOs are in `internal/api/devws.go` and
+`internal/transport/devws.go`.
+
+> Status: the types and the MCP tools exist; central's dispatch for `workspace.fs`, `job_*`,
+> `output_read` and `credential.*` is the last piece being wired when this was written.
+<!-- verify: dispatch of workspace.fs / job_* / output_read / credential.* on central is landing in S17; re-check the method table and error codes against internal/central and internal/service -->
+
+### The 24 tools
+
+`tools/list` now returns **24** tools: the nine of section 7.13 plus fifteen M7 tools. They are
+defined in `internal/mcpserver/tools_fs.go` (files, transfer) and `tools_bash.go` (shells and
+output); `TestM5Done/02_tools` pins the full list with its four hints. Every tool carries
+`openWorldHint: true`. `?` marks an optional argument. All tools also accept `workspace?`, `fleet?`
+and `context?` (omitted: this session's workspace on the default fleet). A tool marked **confirm**
+also takes `confirm?`, the fleet name on a *guarded* fleet, exactly as `exec` does
+([chapter 5](05-Security#537-guarded-fleets-confirm-must-equal-the-fleet-name)).
+
+| Tool | Like Claude Code's | Arguments | Hints | confirm |
+|---|---|---|---|---|
+| `bash` | Bash | `command`, `description?` (256 bytes), `timeout_s?` (0 to 600; default 120), `run_in_background?` | destructive | yes |
+| `bash_output` | BashOutput | `shell_id`, `filter?` (RE2, matching lines only) | none of the four (it moves a read cursor) | no |
+| `kill_shell` | KillShell | `shell_id` | destructive, idempotent | no |
+| `job_list` | (none) | no arguments | read-only, idempotent | no |
+| `read_output` | (none) | `ref` or `shell_id` (exactly one), `stream?`, `offset?`, `limit?` (at most 1 MiB), `tail_lines?`, `grep?` | read-only, idempotent | no |
+| `read` | Read | `path`, `offset?` (first line, 1-based), `limit?` (lines; default 2000) | read-only, idempotent | no |
+| `write` | Write | `path`, `content` (at most 1 MiB), `mode?` | destructive | yes |
+| `edit` | Edit | `path`, `old_string`, `new_string`, `replace_all?` | destructive | yes |
+| `multi_edit` | MultiEdit | `path`, `edits[]` (1 to 64 of `old_string`, `new_string`, `replace_all?`) | destructive | yes |
+| `grep` | Grep | `pattern`, `path?`, `glob?`, `type?`, `output_mode?`, `-i?`, `-n?`, `-A?`, `-B?`, `-C?`, `multiline?`, `head_limit?` | read-only, idempotent | no |
+| `glob` | Glob | `pattern`, `path?` | read-only, idempotent | no |
+| `ls` | LS | `path?`, `ignore?[]` | read-only, idempotent | no |
+| `notebook_edit` | NotebookEdit | `path`, `edit_mode` (`replace`, `insert`, `delete`), `cell_id?`, `new_source?`, `cell_type?` | destructive | yes |
+| `upload` | (none) | `local`, `remote?`, `mode?` | destructive, idempotent | yes |
+| `download` | (none) | `remote`, `local?`, `overwrite?` | destructive, idempotent | no |
+
+Changed existing tools (all additive):
+- `workspace_open` gains `credentials?[]` (up to 32 names): narrow this session to a subset of the
+  credentials the runner holds. It can never widen (section "Credentials on the wire" below).
+  The `workdir` name comes from the project file (`.mirafleet.yaml` `workdir:`), not from a tool
+  argument.
+- `workspace_close` gains `delete?`: also delete the session directory. Without it the directory is
+  kept and reattached on the next open.
+
+What is worth knowing:
+
+- **`bash` runs `bash -lc` in the session's current directory.** The directory persists between
+  calls (the result's `cwd`); environment variables do not (each call is a fresh shell). Over the
+  wire it is an ordinary `workspace.exec` with `argv: ["bash","-lc",command]`; the runner
+  recognises that shape and takes the host path ([section 8.14](08-Code-Tour#814-follow-one-bash-call-m7)).
+- **`run_in_background: true`** returns a `shell_id` at once (`workspace.job_start`).
+  `bash_output` returns only the output since the previous call; `read_output` re-reads from the
+  start. At most 8 background shells per session; a shell stops at the fleet's `job_max`
+  (default 12 h, at most 24 h).
+- **File tools run in the runner process, not through a shell.** `workspace.fs` carries one op
+  from a fixed enum (`read write edit multi_edit notebook_edit grep glob ls stat`). Unknown ops are
+  `bad_request`. A write is followed by one body frame holding the bytes (length and SHA-256 in the
+  request), the same pattern as `workspace.write_file` in section 7.3.
+- **`read` returns images as MCP image content** (png, jpg, gif, webp, up to 5 MiB) and describes
+  other binary files (size, type, SHA-256) instead of dumping them. Text is numbered; long lines
+  are clipped; `.ipynb` is rendered as cells with outputs.
+  <!-- verify: exact image types and size limit; fsops read.go is the source of truth -->
+- **`grep` uses `rg` when it is on the runner's `PATH`, else a Go implementation** with the same
+  options (RE2, so no look-around). The result shape is the same either way. Hidden files are
+  searched; `.git` is never entered; `.gitignore`, `.ignore` and `.rgignore` are honoured.
+- **`upload` and `download` are the only tools that touch the Mac's disk**, and they are confined to
+  the local project directory by `os.OpenRoot`: symlinks out are refused, so are `.git`, `.claude`,
+  `.mirafleet.yaml`, `.env*`, `*.pem`, `*.key`, `id_*`, `.npmrc`, `.netrc` and similar, at most
+  64 MiB. Without this, a prompt-injected model could copy `~/.ssh/id_ed25519` to the VM. The
+  code is `internal/orch/transfer.go` and runs on the Mac, never on central.
+- **Local tools are denied for a remote project.** The Claude Code plugin's `PreToolUse` hook
+  denies local `Bash`, `Read`, `Write`, `Edit`, `MultiEdit`, `Grep`, `Glob`, `LS` and
+  `NotebookEdit` when `.mirafleet.yaml` says `remote: true`, with a reason naming the remote tool.
+  The MCP server works without the hook; the hook only stops the model from picking the wrong tool
+  ([chapter 11](11-Contributing#117-adding-a-harness-integration)).
+  <!-- verify: hook behaviour and wording; S15 owns integrations/claude-code -->
+- **Remote text is neutralised.** Every tool result and error passes `neutralize` in
+  `internal/mcpserver/server.go`, which breaks harness control tags such as `<system-reminder>` so
+  output from a remote file or command cannot pose as an instruction. `fsops` notices to the model
+  are plain `[Warning: ...]` text for the same reason.
+
+### Output is never cut silently
+
+A foreground `bash` result has these new fields next to the old `stdout`/`stderr`/`truncated`:
+
+```json
+{"exit_code":1,"stdout":"...first and last part...","stderr":"","truncated":true,
+ "stdout_bytes":5242880,"stderr_bytes":0,"omitted_bytes":5210112,
+ "ref":"c1f0a77e92b4d3a5","cwd":"/home/dev/work/sessions/cc-abc/app",
+ "note":"output was cut (5210112 bytes omitted); page the full output with read_output {\"ref\":\"c1f0a77e92b4d3a5\"} ..."}
+```
+
+The runner tees the full output of every foreground command to a file named by `ref` (the last 32
+are kept, at most 64 MiB each). The result carries the true sizes, how much was omitted, and the
+`ref`; `read_output {ref, offset, limit, tail_lines, grep}` pages it. The inline part is bounded
+twice: the runner keeps about 32 KiB per stream, and the MCP server applies the 30 KiB cap of section 7.13
+(`orch.CapOutput`). The result says what was cut and how to get it: that is the "never a silent
+cut" rule. Without it a failing build whose error is in the middle of 5 MiB of log would look
+like a success that printed nothing useful.
+
+`read_output` replies `{content, offset, size, eof, lines, next_offset, omitted_bytes}`; pass
+`next_offset` as `offset` to continue.
+
+### Operator methods behind the tools
+
+New methods on `api@mirafleet` (all strict, all checked for ownership like the other workspace
+methods; the mutating ones need `confirm` on a guarded fleet):
+
+| Method | Params (besides `workspace`) | Result | Tool |
+|---|---|---|---|
+| `workspace.fs` | `op` + the op's fields; `confirm?`; body frame for `write` | `FSResult` (`kind`: text, image, binary, notebook, entries, none); an image adds one body frame | `read` `write` `edit` `multi_edit` `notebook_edit` `grep` `glob` `ls`, and `upload`/`download` |
+| `workspace.job_start` | `command`, `description?`, `timeout_s?`, `confirm?` | `{job}` | `bash` (background) |
+| `workspace.job_status` | `job?` (empty lists) | `{job}` or `{jobs}` | `job_list` |
+| `workspace.job_tail` | `job`, `filter?` | `{job}` with `output` since the last tail | `bash_output` |
+| `workspace.job_cancel` | `job` | `{job}` | `kill_shell` |
+| `workspace.output_read` | `ref` or `job`, `stream?`, `offset?`, `limit?`, `tail_lines?`, `grep?` | one page | `read_output` |
+
+A `job` result has `job` (the `shell_id`), `state` (`running`, `exited`, `canceled`, `lost`),
+`exit_code`, `started_ms`, `ended_ms`, `stdout_bytes`, `stderr_bytes`. `lost` means the runner
+could not find the job's process after a restart.
+
+Other additive changes:
+- `workspace.open` gains `credentials?` and `workdir?` (a name, never a path).
+- `workspace.close` gains `delete?`. The admin `workspace.kill` gains the same flag.
+- `runners.list` shows, per runner, the credentials it holds as `{name, kind, hosts, status}` with
+  status `ok`, `expiring`, `expired` or `invalid`. An operator never sees fingerprints, expiry dates
+  or values.
+- The heartbeat gains `features` (`fs`, `jobs`, `creds`, `events`, `host`), `credentials` (the same
+  four fields, no value) and `busy` (running background jobs; a workspace with one is "in use" and is
+  not reaped as idle).
+- A host runner is held by one operator at a time: `workspace.open` by another operator is refused
+  with `conflict`, message `runner busy, in use by durga`, and placement skips held runners. The
+  hold ends when that operator's last live workspace there is closed, reaped, expired, killed or
+  lost.
+  <!-- verify: error code is conflict in service/workspace_sched.go; M7.md wrote "busy:" -->
+
+### Credentials on the wire
+
+Credentials are **admin only**: they exist on the local admin socket (and in the GUI), never on
+`api@mirafleet`, so a prompt-injected agent cannot call them. `IsOperatorMethod` is false for all of
+them and `TestM7Done` checks that none is reachable on `api@`.
+
+| Method | Params | Result |
+|---|---|---|
+| `credential.set` | `name`, `kind` (`ssh-key`, `https-token`, `registry`), `hosts[]`, `user?`, `auth?` (`basic`, `bearer`, `header`), `header?`, `known_hosts[]?`, `host_binding?` (`required` default, or `off`), `expires?`, `rotate?` (`gitlab_self`), `rotate_project?`, `length`, `sha256`; the secret as ONE body frame | `{credential, replaced}` |
+| `credential.list` | `name?` | `{credentials[]}`: masked info with `fingerprint`, `expires`, `assignments`, `delivery` per runner |
+| `credential.delete` | `name` | `{}` |
+| `credential.assign` / `credential.unassign` | `name`, `fleet`, `runner?` (empty: whole fleet) | the updated credential |
+| `credential.rotate` | `name` | rotate now (only `rotate: gitlab_self` credentials) |
+
+The value travels in a **body frame** (like `workspace.write_file`), never in the JSON params, so
+it cannot appear in a logged request or an error message. No result echoes it. Replacing a
+credential bumps its `version` and re-delivers to every assigned runner.
+
+Central to runner, on the existing `workspace@mirafleet` channel kind, there is one new op,
+`creds_sync`, whose body is `{generation, credentials[]}` with the secret values (this is the one
+place a value leaves central). The runner replaces its whole in-memory set atomically and answers
+`{generation, count}`. The effective set of a runner is **its own assignments plus its fleet's
+assignments**. Central also pushes on connect.
+
+The other new op family is `fs`, `job_start`, `job_status`, `job_tail`, `job_cancel` and
+`output_read`, the transport side of the operator methods above.
+
+A new channel kind goes the other way: the runner opens **`events@mirafleet`** to central and
+writes length-prefixed `EventBatch` frames (at most 128 events or 64 KiB each). Central accepts
+only this channel from a runner. An event is `credential.use`: session, credential name, host,
+status, count, in 60 s windows. Central stores them as audit rows with source `runner`. If a runner
+floods, an `events.dropped` row records what was dropped.
+
+### New error behaviour worth knowing
+- A credential name the runner does not hold, in `workspace_open {credentials}`, is refused at
+  placement: central only picks a runner that holds **every** requested credential. A credentials
+  list on a non-host (container) fleet is `bad_request`.
+- `workspace_open` on a host fleet with a session that is already open elsewhere on the same runner
+  is `ErrRefused` on the runner ("already open here"); two terminals cannot drive one directory.
+- File tools, jobs and credentials are for host fleets: M7 does not extend container mode.
+  <!-- verify: M7.md says the new tools return `unsupported` on container fleets; check the exact error code once S17 lands -->
+- Foreground `bash` on a container fleet still works (it is `exec` with a shell), but there is no
+  `ref` and no persisted cwd.
+  <!-- verify: behaviour of bash on container fleets -->
+- A job status `lost` means the runner could not find the job's process (for example after a VM reboot).
+
+Hosts, ports and tokens in this section are examples; no real secret appears anywhere in the
+guide.
+
+### Check your understanding (M7)
+
+1. Why is the secret of `credential.set` a body frame and not a JSON field?
+2. A 5 MiB build log: what does the model get inline, and how does it read the rest?
+3. Which tools may a prompt-injected model call to read a credential value?
+
+<details>
+<summary>Answers</summary>
+
+1. Params are logged, audited and echoed in errors; a body frame never is, and no result returns it.
+2. About 30 KiB (head and tail), the true byte counts, `omitted_bytes` and a `ref`; it pages with `read_output {ref, offset, tail_lines, grep}`.
+3. None: `credential.*` are admin methods, not reachable on `api@`, and no tool result contains a value.
+
+</details>
+
 ## Check your understanding
 
-1. Alice's client sends a frame whose 4-byte prefix is `00 10 00 00`. What happens, and what has
+1. Durga's client sends a frame whose 4-byte prefix is `00 10 00 00`. What happens, and what has
    central allocated by then?
 2. Why does an `enroll` connection have a 30 s lifetime and exactly one channel?
 3. What is different about how the runner returns its result on `exec@mirafleet` compared with how
    central answers on `api@mirafleet`?
-4. A registration code is shown with `seconds_left = 2`. Bob copies it, but it takes him 5 seconds to
-   paste. What does he see, and what should he do?
+4. A registration code is shown with `seconds_left = 2`. Kalyan copies it, but it takes kalyan 5 seconds to
+   paste. What does kalyan see, and what should they do?
 5. Which of these requests is accepted by a v1 server: (a) `{"v":1,"id":"x","method":"hello","extra":1}`,
    (b) `{"v":1,"id":"x","method":"hello"}`, (c) `{"id":"x","method":"hello"}`?
-6. bob sends `workspace.exec` for alice's workspace id, with `stdin: true` and a 1 MiB body frame
-   already queued behind the request. What does he get back, and how much did central buffer?
+6. kalyan sends `workspace.exec` for durga's workspace id, with `stdin: true` and a 1 MiB body frame
+   already queued behind the request. What does kalyan get back, and how much did central buffer?
 7. A client writes a 3 MiB file with `workspace.write_file`. How, and what does each call carry?
 8. Why does a workspace runner reject a `workspace@` channel before accepting it when it is full?
 9. A model calls `exec` with `{"Confirm":"prod","command":"ls"}`. What happens and why does the
@@ -1551,10 +1848,14 @@ The GUI's own limits (all in `internal/gui` unless noted):
 10. A tool call fails. Which two things are different about the result compared with a success?
 11. A 40 MiB log file sits in the workspace. How does the model read all of it, and what does each
     reply carry?
-12. alice's agent sends `gui.reset_admin` on `api@mirafleet`. What happens, and why does the GUI
+12. durga's agent sends `gui.reset_admin` on `api@mirafleet`. What happens, and why does the GUI
     itself not offer the same button?
 13. Why does `POST /runners/dev/build-1/revoke` answer `303` instead of showing the result, and
     which two routes break that rule?
+14. Central is at level 6. Which of these peers does it accept: a runner at 7, at 6, at 5, at 4,
+    or a runner that sends no level? What does the refused runner at 7 read, and who upgrades?
+15. Why is the level the *minor* version in 0.x, and what happens when a 0.6 runner meets a 1.x
+    central?
 
 <details>
 <summary>Answers</summary>
@@ -1570,7 +1871,7 @@ The GUI's own limits (all in `internal/gui` unless noted):
    end-of-stream (`CloseWrite`); central reads until EOF with a size cap. On `api@mirafleet` every message
    is a length-prefixed frame and there is exactly one request frame and one response frame.
 4. The code is only valid within its own 60 s step, so the step has ended and central answers
-   `unauthenticated: registration refused` (the same text as for a wrong code). He runs
+   `unauthenticated: registration refused` (the same text as for a wrong code). Kalyan runs
    `mirafleet central operator code` again and registers promptly.
 5. Only (b). (a) has an unknown field, so it is `bad_request`. (c) has no `v`, so it is
    `bad_request` "missing or invalid protocol version".
@@ -1602,5 +1903,12 @@ The GUI's own limits (all in `internal/gui` unless noted):
 13. After a `303` the browser fetches a page with GET, so pressing reload repeats the harmless
     GET, not the revoke (post-redirect-get). The exceptions are `POST /tokens` and `POST
     /operators/code`, which render the secret they show once, with `no-store`.
+14. It accepts 6 and 5. It refuses 7 ("central is protocol 6, this runner is 7: upgrade central
+    first", so central is upgraded, not the runner), 4 ("... needs 5 or 6: upgrade mirafleet on
+    that runner") and a missing level (level 0, always refused).
+15. In 0.x semantic versioning promises nothing between minors, so each minor may change the
+    wire format; from 1.0 only a major may. The level restarts at 1 at v1.0, so `CheckVersions`
+    refuses any 0.x/1.x mix with `MixedMajorMessage` before comparing numbers. Everything must
+    be upgraded to 1.x, central first.
 
 </details>

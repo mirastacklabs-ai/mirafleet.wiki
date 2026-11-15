@@ -1,4 +1,4 @@
-> Generated from `docs/` at 267d7fd. Edit the source in the repository, not this page.
+> Generated from `docs/` at 824ce81. Edit the source in the repository, not this page.
 
 # 6. Data model
 
@@ -21,6 +21,11 @@
 - The three GUI tables of migration 0003 (`gui_admins`, `gui_setup`, `gui_sessions`), why they
   hold only hashes, the two new audit indexes, the `gui.*` and `audit.export` audit actions and
   the filtered audit read (section 6.17).
+- The `backups/` directory in the data dir: when central copies the database before a migration,
+  what it keeps, and how a rollback uses it (section 6.18).
+- Migration 0004 (M7): the `credentials`, `credential_assignments` and `secrets_meta` tables, the
+  rebuilt `fleet_workspace` that allows the `host` executor, and the audit actions M7 added
+  (section 6.19).
 
 Each new database word is explained where it first appears, and the main ones are also in the
 [glossary](Glossary). Quick versions: a **transaction** is a group of changes that all
@@ -252,7 +257,7 @@ single-use token produce exactly one runner (the `EnrollRaceSingleUse` test in `
 | Column | Type | Meaning |
 |---|---|---|
 | `id` | PK | `Principal.ID` for operators. |
-| `name` | `TEXT NOT NULL` | `alice`, `bob`. Unique while not revoked (index below). |
+| `name` | `TEXT NOT NULL` | `durga`, `kalyan`. Unique while not revoked (index below). |
 | `pubkey` | `BLOB NOT NULL UNIQUE` | Ed25519 key, SSH wire format. Unique over all rows: a revoked operator's key is dead. |
 | `fingerprint` | `TEXT NOT NULL` | `SHA256:...`. |
 | `status` | `TEXT`, `CHECK IN ('active','revoked')` | There is **no `pending` state**: registering with a valid code makes the operator `active` immediately. |
@@ -262,7 +267,7 @@ single-use token produce exactly one runner (the `EnrollRaceSingleUse` test in `
 CREATE UNIQUE INDEX operators_name_live ON operators (name) WHERE status <> 'revoked';
 ```
 
-Same trick as runners: a revoked `alice` frees the name, so Alice can register again from a new
+Same trick as runners: a revoked `durga` frees the name, so Durga can register again from a new
 laptop with a new key.
 
 ## 6.7 `settings`
@@ -406,7 +411,7 @@ IMMEDIATE` instead of the default `BEGIN` (which takes the lock lazily, at the f
 
 **Why `synchronous=FULL`.** In WAL mode the cheaper setting `NORMAL` does not force the log to
 disk at every commit; after a power cut the last few commits can vanish (the database stays
-consistent, but recent transactions are lost). Imagine: Dana revokes `db-1`, the CLI prints
+consistent, but recent transactions are lost). Imagine: aarvee revokes `db-1`, the CLI prints
 "revoked", then the machine loses power. With `NORMAL`, after reboot `db-1` could be `active`
 again, and the attacker we just kicked is back. `FULL` flushes on every commit, so **a revoke
 that was acknowledged survives power loss**. The price is slower writes, which is fine because
@@ -422,7 +427,7 @@ exclusive lock that the busy handler does not always wait for. `pingRetry` retri
 ## 6.10 Migrations
 
 Schema changes are **embedded SQL files** `internal/store/sqlite/migrations/NNNN_name.sql`
-(`0001_init.sql`, `0002_workspaces.sql` and `0003_gui.sql` today), applied by `migrate` in `migrate.go`.
+(`0001_init.sql` to `0004_devws.sql` today; see [6.19](#619-host-mode-and-credentials-migration-0004-m7) for 0004), applied by `migrate` in `migrate.go`.
 
 - **Forward-only.** There are no "down" migrations. Rolling back means restoring a backup.
 - **Versioned with `PRAGMA user_version`**, an integer stored in the database header. After
@@ -457,6 +462,10 @@ knows). Take a backup of `mirafleet.db` before upgrading, because there is no "d
 on the first `central run` of the new binary, in the one migration transaction, and an older
 binary then refuses to open the database. See [6.17](#617-the-gui-tables-migration-0003).
 
+**Since M6 central backs up for you.** Before any migration on an existing database it writes a
+consistent copy to `<data dir>/backups/` and keeps the three newest; if the copy fails it does not
+migrate. See [6.18](#618-backups-before-a-migration-m6-no-schema-change).
+
 ## 6.11 The audit table
 
 Every change and every action leaves a row. The table is **append-only**.
@@ -475,7 +484,7 @@ bugs and ordinary mistakes, see [chapter 5](05-Security#510-what-mirafleet-does-
 
 **Denormalised on purpose:** `fleet` and `runner` are *names as text*, not ids, and there are no
 foreign keys, so rows survive when what they describe is renamed, revoked or deleted. A reader of the
-log should not have to join five tables to learn that `alice` ran `restart-runner` on `prod/db-1`.
+log should not have to join five tables to learn that `durga` ran `restart-runner` on `prod/db-1`.
 
 ### Columns
 
@@ -500,18 +509,18 @@ log should not have to join five tables to learn that `alice` ran `restart-runne
 | `workspace` | `TEXT NOT NULL DEFAULT ''` | Added by migration 0002: the 32-hex `ws_id` the event concerns, or empty. Indexed (`audit_workspace`, only for non-empty values). |
 
 Indexes: `audit_ts (ts)` for time range queries; `audit_fleet_runner (fleet, runner)` for "show me everything
-on prod/db-1"; and, from migration 0003, `audit_actor (actor)` for "everything alice did" and
+on prod/db-1"; and, from migration 0003, `audit_actor (actor)` for "everything durga did" and
 `audit_request (request_id)` (only non-empty values) for "both rows of this request". The GUI's
 Audit screen filters on exactly these columns ([6.17](#617-the-gui-tables-migration-0003)).
 
 ### Example rows
 
-A guarded `action.run`, as two rows. alice runs `tail-logs` on `prod/db-1` with `confirm = "prod"`:
+A guarded `action.run`, as two rows. durga runs `tail-logs` on `prod/db-1` with `confirm = "prod"`:
 
 | id | ts | source | actor_kind | actor | remote | fleet | runner | subject | action | params | outcome | exit_code | duration_ms | message | request_id |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| 1041 | 1794562867512 | api | operator | alice | 203.0.113.7:51514 | prod | db-1 | tail-logs | action.run | `{"lines":"200"}` | **start** | NULL | 0 | | `9f1c…e07a` |
-| 1042 | 1794562867561 | api | operator | alice | 203.0.113.7:51514 | prod | db-1 | tail-logs | action.run | NULL | **ok** | 0 | 41 | | `9f1c…e07a` |
+| 1041 | 1794562867512 | api | operator | durga | 203.0.113.7:51514 | prod | db-1 | tail-logs | action.run | `{"lines":"200"}` | **start** | NULL | 0 | | `9f1c…e07a` |
+| 1042 | 1794562867561 | api | operator | durga | 203.0.113.7:51514 | prod | db-1 | tail-logs | action.run | NULL | **ok** | 0 | 41 | | `9f1c…e07a` |
 
 (`request_id` is shortened with “…” here; both rows hold the same 32-character value.) What to notice:
 
@@ -522,7 +531,7 @@ A guarded `action.run`, as two rows. alice runs `tail-logs` on `prod/db-1` with 
 - The `confirm` string is not stored. A *missing* confirm instead produces one row, `outcome =
   denied`, `message = confirm missing or wrong`, `params = NULL`.
 
-If Dana revokes `db-1` while that action is still running, the outcome row would read instead
+If aarvee revokes `db-1` while that action is still running, the outcome row would read instead
 `outcome = cancelled`, `message = runner revoked`, `exit_code = NULL`.
 
 The revoke itself, run from the central CLI on the host as uid 1000:
@@ -786,12 +795,12 @@ actions: `workspace.open`, `workspace.exec`, `workspace.read_file`, `workspace.w
 code writes with `source = system` and `actor_kind = system`: `workspace.reap` (open to closing),
 `workspace.destroy` (closing to closed), `workspace.orphan` (a container with no row was destroyed),
 `workspace.lost`, `workspace.recover` (opening to failed) and `workspace.close_all` (the revoke
-cascade). Example, an `exec` pair (alice runs `go test ./...` on `dev/build-1`):
+cascade). Example, an `exec` pair (durga runs `go test ./...` on `dev/build-1`):
 
 | id | source | actor | action | fleet / runner | outcome | params / message | request_id |
 |---|---|---|---|---|---|---|---|
-| 2101 | api | alice | `workspace.exec` | dev / build-1 | `start` | `{"argv":"[\"go\",\"test\",\"./...\"]","cwd":"/workspace","env_names":"CI","timeout_s":"120"}` | `9f2c...` |
-| 2102 | api | alice | `workspace.exec` | dev / build-1 | `ok` | exit_code 0, duration 8140 ms | `9f2c...` |
+| 2101 | api | durga | `workspace.exec` | dev / build-1 | `start` | `{"argv":"[\"go\",\"test\",\"./...\"]","cwd":"/workspace","env_names":"CI","timeout_s":"120"}` | `9f2c...` |
+| 2102 | api | durga | `workspace.exec` | dev / build-1 | `ok` | exit_code 0, duration 8140 ms | `9f2c...` |
 
 (both rows also have the `workspace` column set to the 32-hex id). Env **values** and file
 **contents** never appear.
@@ -837,12 +846,12 @@ Where the config and state directories are on each OS is in the table in
 [chapter 3](03-Architecture#where-does-each-secret-and-key-live).
 
 **`contexts.yaml`.** A **context** is a named central the operator can talk to (not the Go
-`context` of chapter 2). Acme's version:
+`context` of chapter 2). MIRASTACK LABS' version:
 
 ```yaml
-current: acme
+current: mirastack
 contexts:
-  - name: acme
+  - name: mirastack
     addr: central.example.com:2222
     default_fleet: dev        # optional
   - name: lab
@@ -862,12 +871,12 @@ repository targets the right fleet without being told:
 
 ```yaml
 fleet: dev
-context: acme
+context: mirastack
 ```
 
 Only those two keys exist, and `opconf.LoadProject` is strict about them (unknown keys, a symlink,
 a non-regular file or a file over 4 KiB is an error). It deliberately has **no addresses, keys or
-caps**: a hostile repository must not be able to point alice's key at a central of its choosing.
+caps**: a hostile repository must not be able to point durga's key at a central of its choosing.
 The file is looked up from the project directory upward, stopping at the first directory that
 contains `.git` (or at the home directory), and never above home. Precedence for a call is: the
 tool argument, then the `-context` and `-fleet` flags, then `.mirafleet.yaml`, then the context's
@@ -970,11 +979,11 @@ WHERE request_id <> ''`. Nothing else about `audit` changes.
 
 | id | ts | source | actor_kind | actor | remote | fleet | runner | subject | action | params | outcome | exit_code | duration_ms | message | request_id |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| 1051 | 1794563980001 | gui | admin | dana | 198.51.100.20:50711 | | | | gui.login | NULL | ok | NULL | 0 | | |
-| 1052 | 1794564012330 | gui | admin | dana | 198.51.100.20:50711 | dev | build-1 | dev/build-1 | runner.revoke | `{"from":"active","to":"revoked"}` | ok | NULL | 0 | runner revoked | |
+| 1051 | 1794563980001 | gui | admin | aarvee | 198.51.100.20:50711 | | | | gui.login | NULL | ok | NULL | 0 | | |
+| 1052 | 1794564012330 | gui | admin | aarvee | 198.51.100.20:50711 | dev | build-1 | dev/build-1 | runner.revoke | `{"from":"active","to":"revoked"}` | ok | NULL | 0 | runner revoked | |
 
-Row 1052 is the same row a CLI revoke writes, except `source` is `gui` and the actor is `dana`
-with her browser's address instead of `uid:1000` and `local`.
+Row 1052 is the same row a CLI revoke writes, except `source` is `gui` and the actor is `aarvee`
+with the browser's address instead of `uid:1000` and `local`.
 
 **Audit actions added in M4** (`internal/service/gui.go`, `audit.go`): `gui.setup_token` (source
 `system`), `gui.setup`, `gui.login`, `gui.logout`, `gui.password_change`, `gui.session_revoke`,
@@ -1007,19 +1016,181 @@ all following 6.13 (a mutator takes `now` and its `AuditEvent` and commits both 
 the GUI's Older and Newer links carry an id, not an offset, so a page costs the same however deep
 you go and no row is skipped or repeated while new rows arrive.
 
+## 6.18 Backups before a migration (M6, no schema change)
+
+Migrations are forward-only (section 6.10), so the only way back from a bad upgrade is a copy of
+the database made *before* the migration. M6 makes central do that by itself. The code is
+`internal/store/sqlite/backup.go` (`backupBeforeMigrate`), called by `Open` before the migration
+transaction starts. M6 adds no table and no migration.
+
+When does a backup happen? Let `cur` be the database's `PRAGMA user_version` and `latest` the
+number of migrations in this binary.
+
+| Situation | What central does |
+|---|---|
+| `cur = 0` (a brand-new database) | no backup: there is nothing to protect |
+| `cur = latest` (no migration pending) | no backup |
+| `0 < cur < latest` (an upgrade) | back up, then migrate |
+| `cur > latest` (database newer than the binary) | refuse to start, before anything is written, with the message `database schema version N is newer than this binary supports (M): refusing to open; install a newer mirafleet, or restore a backup from the backups directory taken before the upgrade` |
+
+How the copy is made:
+
+- `VACUUM INTO '<tmp>'` is a SQLite statement that writes a consistent copy of the live database
+  (WAL mode, section 2.6) to a new file. It is safe while central has the database open, which a
+  plain `cp` of `mirafleet.db` is not (the newest changes may still sit in `-wal`).
+- The directory is `<data dir>/backups/` (mode `0700`, in central's data directory, for example
+  `/var/lib/mirafleet/central/backups/`), the file is mode `0600` and is named
+  `mirafleet-schema<cur>-<UTC yyyymmddThhmmssZ>.db`, for example
+  `mirafleet-schema2-20261115T093000Z.db`. The copy is written under a temporary name and renamed,
+  so a crash never leaves a half-written file that looks like a backup.
+- The **three newest** backups are kept; older ones are deleted right after a successful backup.
+  The pruning only touches files that match the name pattern, so a file you put there stays.
+- **If the backup fails** (disk full, bad permissions), central does **not** migrate. It stops
+  with the error, because migrating without a safety copy is the one thing the backup exists to
+  prevent.
+
+The backup holds everything the database holds, so it needs the same care as the database: it
+sits in the `0700` directory, and any stored credentials in it are encrypted with
+`MIRAFLEET_SECRETS_KEY` (M7), so a backup is useless without that key, and so is restoring one.
+
+**Rollback**, in short (the full steps with commands are in [chapter 10](10-Operations) and
+[RELEASING.md](https://github.com/mirastacklabs-ai/mirafleet/blob/main/docs/RELEASING.md), section 6): stop central, reinstall the previous version, move
+`mirafleet.db`, `mirafleet.db-wal` and `mirafleet.db-shm` aside, copy the newest backup back as
+`mirafleet.db`, start central. Everything written after the upgrade is lost. Move the `-wal` and
+`-shm` files aside too: a stale `-wal` next to a restored file could be replayed onto it.
+## 6.19 Host mode and credentials: migration 0004 (M7)
+
+<!-- verify: column lists below were read from internal/store/sqlite/migrations/0004_devws.sql in the m7-wave-a worktree. docs/M7.md section 4.1 lists slightly different columns (meta JSON / updated_at; the migration has fingerprint, rotated_at, expires_at). The migration is right; re-check at reconciliation if the file changes. -->
+
+Migration 0004 (schema version 4; `0003_gui.sql` was M4's admin accounts, sessions and two audit
+indexes) is M7's only schema change. It adds three tables and **rebuilds** one. As always it is
+applied automatically in the single start-up transaction of [section 6.10](#610-migrations), and an
+older binary then refuses to open the database. **Take a backup of `mirafleet.db` first**: the
+credential rows in it are encrypted, but if you also lose `MIRAFLEET_SECRETS_KEY` they are
+unreadable for good.
+
+```mermaid
+erDiagram
+    credentials ||--o{ credential_assignments : "credential_id (CASCADE)"
+    runners |o--o{ credential_assignments : "runner_id (CASCADE)"
+    fleets |o--o{ credential_assignments : "fleet_id (CASCADE)"
+
+    credentials {
+        integer id PK
+        text name UK
+        text kind "ssh-key https-token registry"
+        text hosts "JSON array, 1 or more"
+        text meta "JSON object, no secret"
+        text fingerprint "admin only"
+        blob nonce "12 bytes"
+        blob ciphertext "AES-256-GCM"
+        integer version "part of the AAD"
+        integer created_at "unix ms"
+        integer rotated_at "nullable"
+        integer expires_at "nullable"
+    }
+    credential_assignments {
+        integer id PK
+        integer credential_id FK
+        integer runner_id FK "nullable"
+        integer fleet_id FK "nullable"
+        integer created_at "unix ms"
+    }
+    secrets_meta {
+        integer id PK "always 1"
+        blob key_check "HMAC of a constant"
+        integer updated_at "unix ms"
+    }
+```
+
+### `credentials`
+
+One row per named secret.
+
+| Column | Meaning |
+|---|---|
+| `name` | Unique, chosen by aarvee (`gitlab-deploy`). The only thing operators and the agent ever see, with kind, hosts and status. |
+| `kind` | `ssh-key`, `https-token` or `registry` (CHECK). |
+| `hosts` | JSON array of `host` or `host:port` (CHECK: valid JSON, an array, at least one). The hosts the credential applies to; also what the agent's pinned host list and the broker's intercept list are built from. |
+| `meta` | JSON object with the non-secret settings: SSH user, `known_hosts` lines, auth style (`basic`, `bearer`, `header` plus its name), host binding, rotation settings. Never a secret. |
+| `fingerprint` | A public fingerprint of the value, so aarvee can tell which key is stored. Shown to admins only. |
+| `nonce`, `ciphertext` | The AES-256-GCM output: a 12-byte random nonce (CHECK on length) and the sealed value. The only place the secret exists in the database. |
+| `version` | Starts at 1, grows with each replaced value. Together with `id` it is the AEAD associated data, so a ciphertext cannot be moved to another row or back to an older version. |
+| `created_at`, `rotated_at`, `expires_at` | Unix milliseconds. `rotated_at` is NULL until the first replacement; `expires_at` drives the 14-day warning and the self-rotation. |
+
+### `credential_assignments`
+
+A credential goes to **one runner or one whole fleet** per row. A CHECK enforces
+`(runner_id IS NULL) <> (fleet_id IS NULL)`, so a row is never both and never neither. Unique partial
+indexes `credential_assign_runner` and `credential_assign_fleet` stop duplicate assignments, and
+two more indexes make "what does this runner hold" fast. Foreign keys cascade: delete the
+credential, runner or fleet and the assignment goes. A runner's **effective set** is the union
+of its own rows and the rows of its fleet (`Store.EffectiveCredentials`).
+
+### `secrets_meta`
+
+At most one row (`id = 1` by CHECK): the **key-check value**, an HMAC of a constant under the secrets
+key. At start-up central recomputes it with `MIRAFLEET_SECRETS_KEY` and compares. If credentials
+exist but the key is missing or does not match, central refuses to start. `central secrets rekey`
+rewrites every ciphertext **and** this row in one transaction (`Store.RekeyCredentials`).
+
+### `fleet_workspace` rebuilt
+
+SQLite cannot change a CHECK in place, so the migration creates `fleet_workspace_new`, copies the
+rows, drops the old table and renames. The `executor` check now allows `'host'`, and the resource
+columns (`cpu_milli`, `memory_mb`, `pids`, `tmpfs_mb`, `disk_mb`) must be positive only when the
+executor is not `host`: a host fleet has no image allowlist and no limits, because the VM is the
+boundary. Existing container rows are unchanged.
+
+### New `Store` methods
+
+`SetCredential` (create or replace, with its audit row in the same transaction), `GetCredential`
+and `ListCredentials` (metadata, never ciphertext), `DeleteCredential`, `AssignCredential`,
+`UnassignCredential`, `EffectiveCredentials`, `CredentialRunners`, and the only two readers of
+ciphertext: `SealedCredentialsFor` (delivery) and `GetSealedCredential` (central-side rotation).
+`RekeyCredentials` re-encrypts. Each write takes its audit event and commits it atomically, like
+every other write in the store. Workspace reservation also counts live rows of other operators on
+the runner to enforce the one-operator hold ([flow 30](04-Flows#30-open-a-host-workspace)); there is
+no table for it.
+
+### Audit actions added by M7
+
+The `audit` table gets no new column. New values appear in `action` and `source`:
+
+| Action | Source | When |
+|---|---|---|
+| `credential.set`, `credential.delete`, `credential.assign`, `credential.unassign`, `credential.rotate` | admin (`cli` or `gui`) | Admin changes. The row names the credential and the runner or fleet; the value is never recorded. <!-- verify: exact action strings written by service.SetCredential/DeleteCredential/AssignCredential/UnassignCredential/RotateCredential --> |
+| `credential.rotate_failed` | `system` | Self-rotation could not reach GitLab or was refused; the old value keeps working. <!-- verify: this action string and its source --> |
+| `credential.use` | `runner` | An aggregated usage event from a runner: session, credential name, host, outcome, with a count (60-second windows). |
+| `events.dropped` | `runner` | A runner's event batch exceeded the caps; the row carries the count of lost events. |
+| `runner.replaced` | `system` | A runner's new connection replaced a live one. The GUI flags the runner. <!-- verify: source value of runner.replaced rows --> |
+| `secrets.keycheck` | `system` | The secrets key was checked or first recorded at start-up. |
+| `workspace.fs`, `workspace.job_start`, `workspace.job_status`, `workspace.job_tail`, `workspace.job_cancel`, `workspace.output_read` | `api` | The host-mode operations of flows 32 and 33. `workspace.fs` records op, paths, sizes and the SHA-256 of what was written, never content. |
+| `workspace.kill` (with delete) | admin | An admin kill that also deletes the session directory. |
+
+For `credential.use` and `events.dropped`, `fleet` and `runner` are filled from the store (the
+batch cannot lie about which runner sent it) and the `actor` is the runner's name.
+
+### Not in the database
+
+What is *not* here matters as much: the **plaintext** of any credential; the per-session CA key; job
+logs and outputs (files on the VM); session directories and their records (files on the VM, owned
+by the runner's user); the runner's local credential-use JSONL. Central's database holds only
+ciphertext, names, hosts, assignments and audit.
+
 ## Check your understanding
 
 1. Why does `runners` have a *partial* unique index on `(fleet_id, name)` but a plain `UNIQUE`
    on `pubkey`?
 2. A power cut happens one second after "revoked" was printed. What guarantees the runner is still
    revoked after reboot?
-3. What does `RegisterOperator` return, and what audit row is written, if Alice registers twice
+3. What does `RegisterOperator` return, and what audit row is written, if Durga registers twice
    with the same key and name?
 4. Why are `fleet` and `runner` in the `audit` table text names and not foreign keys?
 5. You open the database with an older mirafleet binary after upgrading. What happens, and why is
    that better than letting it try?
-6. How does the database itself stop alice from holding two live workspaces for session `s1` on
-   `dev`? And can she use `s1` again after closing?
+6. How does the database itself stop durga from holding two live workspaces for session `s1` on
+   `dev`? And can durga use `s1` again after closing?
 7. A workspace row is `closing` and its runner is offline. Does it still count against the
    runner's slots? Why is that the right choice?
 8. Why does the audit table need a `workspace` column when `subject` already holds the session?
@@ -1027,10 +1198,21 @@ you go and no row is skipped or repeated while new rows arrive.
    needed a database migration, and where does each live?
 10. A cloned repository contains a `.mirafleet.yaml` with `fleet: prod`. Why can it neither add a
     new central nor silently run commands on `prod`?
-11. A copy of `mirafleet.db` leaks. Why can the attacker not use `gui_sessions` to act as Dana,
+11. A copy of `mirafleet.db` leaks. Why can the attacker not use `gui_sessions` to act as aarvee,
     and why does `gui_admins` still deserve protection?
-12. Dana changes her GUI password. Which column makes every other session invalid, and what does
+12. aarvee changes the GUI password. Which column makes every other session invalid, and what does
     the database guarantee about the number of active admins?
+13. Central starts on a database at schema 2 with a binary that has 4 migrations. What happens
+    first, and what if `backups/` is read-only? What if the database is at schema 5?
+14. After a bad upgrade, sid restores a backup by copying it over `mirafleet.db` but leaves
+    `mirafleet.db-wal` in place. Why is that risky?
+15. A credential row has `id` 7 and `version` 3. An attacker with write access to the database
+    copies its `ciphertext` into the row of credential 9. What happens when central opens it, and
+    which columns made that fail?
+16. Why can `credential_assignments` not hold a row that assigns a credential to both a runner and
+    a fleet, and how does a runner end up holding both kinds?
+17. Which table lets central refuse to start with the wrong secrets key, and what does it hold
+    instead of the key?
 
 <details>
 <summary>Answers</summary>
@@ -1073,6 +1255,20 @@ you go and no row is skipped or repeated while new rows arrive.
 12. `gui_admins.generation`: the change bumps it, and a session whose `generation` differs fails
     in `GUIAuthenticate` (the other session rows are also deleted in the same transaction). The
     partial unique index `gui_admins_one_active` guarantees at most one `active` admin.
+13. Because `0 < 2 < 4`, central first writes `backups/mirafleet-schema2-<time>.db` with
+    `VACUUM INTO`, prunes to the newest three, then migrates. If `backups/` is read-only the
+    backup fails and central refuses to start without touching the database. At schema 5 the
+    database is newer than the binary, so central refuses before writing anything and tells the
+    admin to install a newer mirafleet or restore a backup.
+14. SQLite may replay the old `-wal` file onto the restored database, mixing newer changes into
+    an older file. Move `-wal` and `-shm` aside together with `mirafleet.db`.
+15. The decryption fails its authentication tag. The AES-GCM associated data is the credential id
+    and version, so ciphertext sealed for (7, 3) does not open as (9, anything). `id` and
+    `version` together are the cause.
+16. A CHECK says exactly one of `runner_id` and `fleet_id` is NULL. A runner holds both kinds
+    through two separate rows (one for the runner, one for its fleet); its effective set is their
+    union.
+17. `secrets_meta`. It holds `key_check`, an HMAC of a constant under the key, never the key.
 
 </details>
 

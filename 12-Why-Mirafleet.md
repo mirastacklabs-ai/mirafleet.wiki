@@ -1,4 +1,4 @@
-> Generated from `docs/` at 267d7fd. Edit the source in the repository, not this page.
+> Generated from `docs/` at 824ce81. Edit the source in the repository, not this page.
 
 # 12. Why mirafleet? A comparison with the alternatives
 
@@ -7,26 +7,28 @@
 > before relying on any row. This chapter compares mirafleet as designed, with all planned
 > milestones (M1 to M6) implemented. M1, M2, M3 (workspaces), M4 (the admin GUI) and M5 (the MCP
 > server, the Claude Code plugin and the other harness files) are done; release packaging (M6) is
-> not. See [../PLAN.md](https://github.com/mirastacklabs-ai/mirafleet/blob/main/docs/PLAN.md) for what is built today. Star counts are approximate. The rows
+> in progress and unreleased (section 12.7 covers distribution). See [../PLAN.md](https://github.com/mirastacklabs-ai/mirafleet/blob/main/docs/PLAN.md) for what is built today. Star counts are approximate. The rows
 > for other tools were last researched on 13 Nov 2026 and were **not** re-researched for the M4
 > or M5 refreshes; only the statements about mirafleet were re-checked against the code.
 
 ## What you will learn
 
+- How host mode compares with dev containers and plain SSH (section 12.8; general-knowledge claims are marked).
 - Why an AI agent that operates many servers needs more than plain SSH or a CI pipeline.
 - What an AI API key is, what losing one costs, and where each kind of tool keeps it.
 - How mirafleet compares with CI runners, config-management tools, access tools, MCP SSH servers
   and sandbox platforms.
 - Where mirafleet is genuinely different, where the alternatives are better, and what could make
   the whole premise wrong.
+- How the tools reach users, and the shipping trade-offs mirafleet chose (section 12.7).
 
 ## 12.1 Why mirafleet exists
 
-Recall the problem from [chapter 1](01-What-Is-Mirafleet#11-the-problem): alice at Acme wants
+Recall the problem from [chapter 1](01-What-Is-Mirafleet#11-the-problem): durga at MIRASTACK LABS wants
 Claude Code to help run the `dev` and `prod` fleets. The two obvious ways to do that both have
 trouble.
 
-**Plain SSH.** Give the agent (or alice's laptop) a login on every server.
+**Plain SSH.** Give the agent (or durga's laptop) a login on every server.
 - Anything the agent can type, the server runs. A wrong guess or a prompt-injected log line
   (text in the data the agent reads that tricks it into following the text as an instruction)
   becomes `rm -rf`.
@@ -66,12 +68,12 @@ When Claude Code (or any agent) talks to a language model, it sends each request
 provider's web service. The request carries a secret string, the **API key**. The provider uses
 the key to decide who to bill, which models the caller may use and how fast it may call them.
 
-Whoever holds the key *is* you, as far as the provider is concerned. Acme's key is valuable
+Whoever holds the key *is* you, as far as the provider is concerned. MIRASTACK LABS' key is valuable
 because it gives:
 
-- **Billing.** Every token the key spends is charged to Acme's account.
-- **Model access.** Access to expensive models and to any special access Acme negotiated.
-- **Rate limits.** The key's quota is shared. An attacker using it can starve Acme's real work.
+- **Billing.** Every token the key spends is charged to MIRASTACK LABS' account.
+- **Model access.** Access to expensive models and to any special access MIRASTACK LABS negotiated.
+- **Rate limits.** The key's quota is shared. An attacker using it can starve MIRASTACK LABS' real work.
 - **Organisation data.** Depending on the provider's features, keys can reach stored files,
   fine-tuned models, conversation or usage history and org settings.
 
@@ -110,14 +112,14 @@ These rows describe the **typical setup** of each kind of tool, not something th
 | **MCP SSH servers** (ssh-mcp and similar) | On the agent host, with the harness. The same place as in mirafleet | Whatever compromises the agent host. The command guard also runs there, so the same compromise can switch the guard off |
 | **mirafleet** | With the harness, on the operator's own machine. Central, runners and workspaces **never receive it** | Only a compromise of the operator's machine. Even a fully compromised runner or sandbox cannot read it |
 
-Why mirafleet can do this: the model call happens in the harness (Claude Code) on alice's laptop.
+Why mirafleet can do this: the model call happens in the harness (Claude Code) on durga's laptop.
 What crosses to central is a small JSON request such as "run `tail-logs` on `db-1`", not a model
 request. Nothing on the server side needs the model key, so it is never sent. Workspace mode (M3,
 built) goes further, on **both** executors: a workspace is never handed credentials. The environment
 a command may carry is limited by an allowlist on the runner **and** a hard denylist (credential-
 looking names, proxy settings and code-injection variables; the source of truth is
 `workspace.EnvDenied`) that is enforced on central and again on the runner. The MCP server (M5)
-adds a third layer: it **forwards nothing** from its own environment, so a key in alice's shell
+adds a third layer: it **forwards nothing** from its own environment, so a key in durga's shell
 never reaches a workspace even by accident; the tests plant decoy keys to prove it. The
 agent's own process is not in the container at all. With the optional OpenSandbox executor,
 OpenSandbox's own API key stays on the runner host in a mode-0600 file, is never logged and never
@@ -141,7 +143,7 @@ See [chapter 5](05-Security) for the details of each defence.
 ### Limits, stated plainly
 
 - If the **operator's laptop itself is compromised**, the AI API key is exposed. mirafleet cannot
-  prevent that, because the key lives there by design. What mirafleet adds is that Dana can
+  prevent that, because the key lives there by design. What mirafleet adds is that aarvee can
   revoke that operator on central at once, so the thief cannot use the laptop's mirafleet
   identity to touch the fleets. The AI key must still be **rotated with the provider**.
 - A compromised central weakens the central audit log and central revoke. The runner's own
@@ -153,7 +155,7 @@ See [chapter 5](05-Security) for the details of each defence.
 
 ```mermaid
 flowchart LR
-    subgraph OP["alice's machine (operator)"]
+    subgraph OP["durga's machine (operator)"]
         H["Claude Code harness"]
         LK["AI API key"]
         OK["Operator private key"]
@@ -181,7 +183,7 @@ flowchart LR
     AY -.->|"guard checks every request"| R
 ```
 
-Look at the dotted lines and the subgraph boxes. The AI API key is drawn inside alice's box
+Look at the dotted lines and the subgraph boxes. The AI API key is drawn inside durga's box
 only. The arrows that leave it toward central carry requests, not the key. Nothing crosses the
 box around the sandbox with credentials, and every connection to central points toward central.
 
@@ -453,12 +455,146 @@ Researched 13 Nov 2026. Star counts are approximate and change daily.
 - https://github.com/anthropics/sandbox-runtime
 - https://github.com/coder/coder
 
+## 12.7 How similar tools are distributed (M6)
+
+A tool that runs on servers, with a client on laptops, has to be installable by people who have
+never heard of it. This section compares *how* the tools in this chapter reach users with what
+mirafleet ships. It comes from general knowledge of these projects' public install pages and was
+**not** re-researched for this edit (it has no entries in 12.6), so treat the table as a sketch
+and check each project's own docs.
+
+<!-- verify: distribution rows for other tools were written without sources on 15 Nov 2026; re-research and add them to 12.6 before the wiki publish -->
+
+| Tool | How it typically reaches users |
+|---|---|
+| GitHub Actions runner | A downloadable archive per OS plus a configuration script; you place it yourself. |
+| GitLab Runner | Package repositories (deb and rpm), a Docker image, Homebrew, plain binaries. |
+| Buildkite agent | Package repositories, Homebrew, a Docker image, an install script. |
+| Coder | An install script, Homebrew, a Docker image, packages on the release page. |
+| Registry-based MCP SSH servers | Mostly `npx` or `uvx` from a package registry; little or no signing. |
+| **mirafleet (M6)** | One tag produces archives, `.deb` `.rpm` `.apk`, an OCI image on two registries (same digest), Compose files, Homebrew, `install.sh` and `install.ps1`, npm, the Claude Code marketplace and the MCP Registry. |
+
+### Where mirafleet is the same
+
+Nearly everyone offers an **archive plus a package plus a container image**, because servers
+differ: some teams use apt, some use Kubernetes, some copy a binary. mirafleet follows the pattern,
+and like the Go-based runners it ships one static binary, so a single build serves every distro.
+
+### Where it differs, and the trade-offs
+
+- **One build, many channels.** Some projects publish each channel from its own script, so the npm
+  package and the image can come from different builds. mirafleet builds once; its signed
+  `checksums.txt` and provenance cover the archives and packages, the image gets its own cosign
+  signature and provenance, and both registries carry the same digest. The cost is a longer,
+  approval-gated pipeline ([diagram](diagrams/release-pipeline.svg) in
+  [11.9](11-Contributing#119-releasing-the-dco-and-new-package-formats-m6)).
+- **Keyless signing and provenance.** Many projects sign packages with a long-lived GPG key kept
+  by a maintainer; if the key leaks, every signature is suspect. Keyless means the signature is
+  tied to a workflow identity anyone can read. The cost: verifying needs `cosign` and an
+  understanding of the identity string, which a `gpg --verify` user may find unfamiliar.
+  Checksums stay the baseline the install scripts always enforce.
+- **No apt or yum repository.** Projects that run their own repositories let `apt upgrade` update
+  them. mirafleet ships packages as release files only: nothing to host or secure, but no
+  automatic updates. A repository is a sensible later addition if people ask.
+- **No Apple notarization or Windows code signing.** Larger projects pay for both so a
+  double-clicked download just runs. mirafleet chose cosign, provenance, checksums and one-line
+  quarantine instructions, to avoid accounts, fees and one more secret to protect. The cost is a
+  friction step for browser-downloaded zips; Homebrew, npm and the scripts never hit it.
+- **npm without install scripts.** MCP servers on registries often run an install script or fetch
+  a binary at first start. mirafleet's wrapper has no scripts and carries the binary in an
+  optional-dependency platform package, so `npm install` copies files and runs nothing. The cost is
+  seven packages to publish instead of one.
+- **No telemetry.** mirafleet sends no usage data, crash reports or update checks (SECURITY.md).
+  The price: the maintainers learn about problems only from issues.
+- **Upgrade safety is built in.** mirafleet backs up its database before any migration, refuses to
+  open a newer database, and has a version-skew rule so a mixed fleet is told who must upgrade
+  ([section 7.15](07-Protocols#715-protocol-levels-and-version-skew-m6)).
+
+MIRASTACK LABS' own motive is practical: aarvee installs central once, raj puts runners on the spare
+servers, and durga, kalyan and sid each install only a small client. The channels let each person
+do their part with the tool they already have, and let aarvee check that what raj installed is
+what the project built.
+## 12.8 Remote development on a VM: how host mode compares (M7)
+
+MIRASTACK LABS has spare servers and VMs sitting idle, and its engineers want to use them for AI
+coding sessions without handing out server logins or Git tokens. M7 is that case: durga's Claude
+Code stays on durga's Mac, raj's spare VM runs the tool calls, and aarvee's central holds the
+credentials. Two other setups do the
+nearest job. This section compares them. **Statements about other products are general knowledge
+about how they usually work, not checked against their current documentation; verify before you
+decide.** Statements about mirafleet come from the code and [docs/M7.md](https://github.com/mirastacklabs-ai/mirafleet/blob/main/docs/M7.md).
+
+### The three setups in one sentence each
+
+- **Codespaces / dev containers** (general knowledge): a hosted or local container built from a
+  `devcontainer.json`; an editor (and often the AI tool) runs inside or attached to that container.
+- **Plain SSH plus agent forwarding** (general knowledge): you `ssh` to a VM, run the tools there
+  (or run an AI CLI there), and use `ssh -A` so the VM can use the keys held by the agent on your
+  laptop.
+- **mirafleet host mode**: Claude Code stays on the Mac for inference; its tool calls are sent
+  through central to a runner on the VM; credentials live on central.
+
+### Comparison
+
+| Question | Codespaces / dev containers (general knowledge) | SSH + agent forwarding (general knowledge) | mirafleet host mode |
+|---|---|---|---|
+| Where does the model's inference run? | Wherever the AI tool runs (often inside the environment, with its API key there) | On the VM if the AI CLI is installed there, with its API key there; or on the laptop with an MCP SSH server | On the Mac. The AI API key never goes to the VM |
+| Where do the repo and commands run? | In the container | On the VM | On the VM |
+| Who can reach the VM? | Provider-managed access | Anyone with network reach and a key; you manage it | Nobody dials in: the runner dials out to central |
+| Git credentials | Often a provider token injected into the environment, or forwarded; the process can read it | The forwarded agent: anything on the VM that can reach the socket (and root) can ask it to sign while you are connected | Stored encrypted on central, in runner memory only; the agent signs via a restricted socket (no export, pinned hosts) or a broker injects HTTPS headers; the agent never reads the value |
+| If the agent is prompt-injected | Can use what the environment holds | Can use your forwarded keys while connected | Can use the credential against its pinned hosts while a session is open; cannot copy it (the known gap: it can read the runner's own enrolment key; see [10.13.10](10-Operations#101310-the-known-gap-in-plain-words)) |
+| Audit | Provider logs | sshd logs, if you set them up | Central audit rows for each call and aggregated credential use, without values |
+| Persistence | Container lifetime and provider policy | Whatever you configure | A directory per session on the VM; close never deletes; cleanup after 30 days |
+| Set-up effort | Low if you already use it | Low | Higher: central, a runner user, credentials; the gain is the central control |
+| Offline / outage | Needs the provider | Needs the VM | Needs central and the VM |
+
+### When each fits
+
+- If your team already lives in Codespaces or dev containers and your AI tool runs inside them, you
+  gain little from mirafleet host mode. (General knowledge about those products.)
+- If it is one person, one VM, and you are happy to keep the AI CLI and its API key on the VM, plain
+  SSH is simpler and mirafleet adds moving parts.
+- Host mode is for the case where **inference and its API key must stay on the Mac, the code and
+  credentials must stay off the Mac, and an administrator wants one place to assign, rotate and audit
+  credentials** for several developers and VMs.
+
+### What mirafleet host mode does *not* give you
+
+- No isolation inside the VM: the agent is the runner's user. The VM is the boundary. (Container mode,
+  M3, is the stronger local boundary.)
+- No egress control of its own: use the VM's firewall.
+- A single trust point: whoever controls central can read every stored credential.
+- The enrolment-key gap above, accepted in the OSS edition.
+- Linux VMs only for the runner.
+
+<!-- verify: re-read after the S21 user smoke; update the table if tool behaviour changed -->
+
+### Check the claims yourself
+
+Search each product's current documentation for "agent forwarding" risks, "devcontainer secrets" and
+how your AI tool stores its API key. Sections 12.2 and 12.6 list how this chapter treats such sources.
+
+### Check your understanding (M7)
+
+1. Name one case where plain SSH is the better choice than host mode.
+2. Where does the AI API key live in host mode?
+3. Which claims in this section are general knowledge, and what should you do with them?
+
+<details>
+<summary>Answers</summary>
+
+1. One person, one VM, happy to keep the AI CLI and its key on the VM.
+2. On the Mac only.
+3. Those about Codespaces/dev containers and SSH agent forwarding; verify them against current documentation.
+
+</details>
+
 ## Check your understanding
 
 1. Why does a CI-style runner design fit an agent-driven fleet better than plain SSH?
 2. Name three ways an AI API key can leak, and say which ones mirafleet's design removes from
    the server side.
-3. alice's laptop is stolen. What does Dana do in mirafleet, and what must she still do outside
+3. durga's laptop is stolen. What does aarvee do in mirafleet, and what must aarvee still do outside
    mirafleet?
 4. Give one reason ssh-mcp can be the better choice than mirafleet.
 5. Why is the command guard "on the node" a stronger place than on the agent host?
@@ -467,12 +603,14 @@ Researched 13 Nov 2026. Star counts are approximate and change daily.
    OpenSandbox does better.
 7. Name two features you give up by choosing the OpenSandbox executor, and say why the runner
    needs a TLS front in front of it.
-8. Both an MCP SSH server and `mirafleet mcp` run on alice's laptop, and a prompt-injected model
+8. Both an MCP SSH server and `mirafleet mcp` run on durga's laptop, and a prompt-injected model
    can drive either. Name two things that limit what a tricked model can do through mirafleet that
    do not depend on the laptop's MCP process being honest.
 9. Why does mirafleet's `exec` tool not count as "running a shell on the server"?
-10. Dana's company wants every admin to sign in with the company account and wants a read-only
+10. aarvee's company wants every admin to sign in with the company account and wants a read-only
     role for auditors. Does the mirafleet GUI do that, and why was it built without it?
+11. Name two trade-offs mirafleet made in how it ships (as opposed to what it does), and what
+    each one costs a user.
 
 <details>
 <summary>Answers</summary>
@@ -484,8 +622,8 @@ Researched 13 Nov 2026. Star counts are approximate and change daily.
    logs or crash dumps, a stolen laptop, malicious code in a sandbox. In mirafleet central,
    runners and workspaces never receive the key, so the first three cannot expose it from the
    server side. Only a compromise of the operator's own machine can.
-3. She revokes alice's operator key on central; it takes effect at once, including for
-   in-flight work, so the thief cannot drive the fleets. She must also rotate alice's AI API
+3. aarvee revokes durga's operator key on central; it takes effect at once, including for
+   in-flight work, so the thief cannot drive the fleets. aarvee must also rotate durga's AI API
    key with the model provider, because mirafleet cannot protect a key stored on the stolen
    machine.
 4. It needs nothing installed on the nodes, so it is simpler when every node is already
@@ -508,7 +646,7 @@ Researched 13 Nov 2026. Star counts are approximate and change daily.
    policy live on the node, which the laptop cannot change); central's checks (policy, ownership of
    workspaces, `confirm` on guarded fleets, the audit); the fixed operator-only tool table (no
    tool and no code path reaches approve, disable or revoke); instant revoke of the operator key.
-   The most a tricked model can do is what alice's operator key may do, and Dana can end that.
+   The most a tricked model can do is what durga's operator key may do, and aarvee can end that.
 9. The command runs inside a disposable container on a runner: an unprivileged user, no
    capabilities, a read-only root file system, limited resources and (by default) no network, with
    its own files deleted when the workspace closes. The shell is `sh` in the container image, not
@@ -519,5 +657,10 @@ Researched 13 Nov 2026. Star counts are approximate and change daily.
     stays small and easy to audit. The commercial consoles compared above (Rundeck, Teleport and
     others) do offer them. Meanwhile the CLI-only route stays available to anyone with a shell on
     central.
+11. Any two of: no apt/yum repository (nothing to host, but no automatic updates); keyless cosign
+    instead of a GPG key (no key to steal, but users need `cosign`); no Apple or Windows code
+    signing (no accounts or secrets, but a quarantine step for browser-downloaded zips); npm
+    without install scripts (nothing runs at install, but seven packages); no telemetry (privacy,
+    but maintainers hear less).
 
 </details>

@@ -1,4 +1,4 @@
-> Generated from `docs/` at 267d7fd. Edit the source in the repository, not this page.
+> Generated from `docs/` at 824ce81. Edit the source in the repository, not this page.
 
 # 3. Architecture
 
@@ -16,6 +16,10 @@
   default), why it calls the same service as the CLI and which packages it may import.
 - Which platforms are supported (including where the keys live on each), and why mirafleet ships
   as one static binary.
+- How the parts reach a machine (packages, image, Compose, operator channels) and the protocol
+  level rule for mixed versions (M6).
+- The M7 host-mode runner: `hostx`, `fsops`, `sshagent`, `broker` and `secrets`, how central
+  holds credentials and delivers them to a runner's memory, and where those secrets live.
 
 This chapter is the map. It shows which programs exist, what each part of them is responsible for,
 who is allowed to talk to whom, and where every secret lives. The next chapter,
@@ -36,16 +40,16 @@ who is allowed to talk to whom, and where every secret lives. The next chapter,
 
 ## The running example
 
-Everything in this guide uses the same fictional company, **Acme**:
+Everything in this guide uses the same fictional company, **MIRASTACK LABS**:
 
 - Central runs on `central.example.com:2222`.
 - There are two fleets: `dev` and `prod`.
 - Runners are `build-1` (in `dev`) and `db-1` (in `prod`).
-- Operators (a person's registered key and machine, driven by a person or an AI agent) are `alice`
-  and `bob`.
-- **Dana** is the admin. She has a shell on the central host and runs `mirafleet central ...` there.
-- For workspace mode: Dana creates `dev` as a **workspace** fleet (with `build-1` as a workspace
-  runner), and alice's Claude Code opens a workspace on it, runs `go test` and reads and writes
+- Operators (a person's registered key and machine, driven by a person or an AI agent) are `durga`
+  and `kalyan`.
+- **aarvee** is the admin, with a shell on the central host and runs `mirafleet central ...` there.
+- For workspace mode: aarvee creates `dev` as a **workspace** fleet (with `build-1` as a workspace
+  runner), and durga's Claude Code opens a workspace on it, runs `go test` and reads and writes
   files ([chapter 1](01-What-Is-Mirafleet#the-workspace-running-example)). `prod` stays an
   actions fleet, with `db-1` and the `tail-logs` action.
 
@@ -62,7 +66,7 @@ runner or an operator's laptop.*
 4. Runners dial OUT to central (user `runner`). Nothing listens on a runner.
 5. Central sends work back down that same connection: an `exec@` channel (actions fleet) or a
    `workspace@` channel (workspace fleet, where the runner drives containerd locally).
-6. Dana runs the admin CLI on central. It uses a local unix socket, never the network.
+6. aarvee runs the admin CLI on central. It uses a local unix socket, never the network.
 
 ### In detail
 
@@ -191,7 +195,7 @@ is the only component with a view of the whole fleet. Its parts:
 | **Dispatch** | `internal/central/dispatch.go` (`methodTable`) | Turns a request such as `action.run` into a handler call. A method that is not in the table for this front end is refused, whoever asks. |
 | **Admin socket** | `internal/central/admin_unix.go` (`ServeAdmin`, `adminConn`), `adminclient.go` (`AdminCall`) | A Unix socket (a file that processes on the same machine connect to, instead of a network port) at `<data>/admin.sock` (mode `0600`). Same framing and the same dispatcher as the operator API, but with the `admin` principal. It exists so admin commands can reach the live connections (revoke has to kick a connected runner). |
 | **Service** | `internal/service` (`Service`) | The one place where business rules live: check policy, validate input, change state, write audit, map errors to wire errors. The SSH server, the admin socket and the GUI all call it. |
-| **Admin GUI** | `internal/gui` (`Server`), wired by `cmd/mirafleet/central_gui_linux.go` (`startGUI`) | An HTTPS server inside the central process. Renders HTML pages for Dana, handles login, sessions and CSRF, and turns each click into a `service` call with source `gui`. Details in [The admin GUI](#the-admin-gui-m4) below. |
+| **Admin GUI** | `internal/gui` (`Server`), wired by `cmd/mirafleet/central_gui_linux.go` (`startGUI`) | An HTTPS server inside the central process. Renders HTML pages for aarvee, handles login, sessions and CSRF, and turns each click into a `service` call with source `gui`. Details in [The admin GUI](#the-admin-gui-m4) below. |
 | **Policy** | `internal/policy` (`TablePolicy`) | A small fixed table: who may do what. Denies by default. |
 | **Registry** | `internal/central/registry` (`Registry`, `Session`) | In-memory list of runners that are connected *right now*: their SSH connection, last heartbeat (the runner's "I am alive" message), live status, tombstones (in-memory "this runner id is dead" marks) for revoked runners, and (from the heartbeat) the runner's slots, executor and secure runtime. It is also how central runs an action (`exec@`) or a workspace operation (`workspace@`) on a runner. |
 | **Store** | `internal/store` (interface), `internal/store/sqlite` (`DB`) | Persistence. The interface offers domain-level operations (`Enroll`, `SetRunnerStatus`, ...), each atomic and each writing its audit row in the same transaction. SQL stays inside `sqlite`. |
@@ -303,6 +307,93 @@ Facts to remember about a workspace runner:
 - **Root-equivalent.** A workspace runner can reach the containerd socket. See trust boundary 7
   below.
 
+### Host mode: the M7 runner
+
+<!-- verify: component list below follows docs/M7.md section 5 and the notes in scratchpad m7-docs-notes.md; re-check package and file names (internal/workspace/{hostx,broker,sshagent,fsops}, internal/secrets, internal/runner/{creds,events,hostops}.go, internal/service/{credentials,jobs,fsdispatch,events}.go) at reconciliation. -->
+
+M7 adds a third executor, `host`, selected by `executor: host` in `workspace.yaml`
+([chapter 1, 1.4a](01-What-Is-Mirafleet#14a-host-mode-remote-development-on-a-vm-m7)). Everything
+above the `workspace.Executor` interface (scheduling, sticky sessions, slots, the reaper, audit,
+policy, the `workspace.*` methods) is reused. What is new sits below it and beside it. Host mode is
+**Linux only**: `internal/workspace/hostx` has `_linux` files and a `doc_other.go` stub, and
+`mirafleet runner` refuses to start elsewhere anyway.
+
+| Component | Package / file | Job |
+|---|---|---|
+| **hostx** | `internal/workspace/hostx` | The `host` executor. Start-up hardening (`harden_linux.go`), session directories and cleanup (`sessions.go`, `sweep.go`), foreground `bash` with output capture (`exec_linux.go`), background jobs (`job_linux.go`, supervised by the hidden `mirafleet host-shim job` of `cmd/mirafleet/host_shim_linux.go`), XDG default paths (`xdg.go`), file operations through `fsops` (`files.go`). |
+| **fsops** | `internal/workspace/fsops` | A pure Go package (no OS-specific hooks) that implements the file tools: read, write, edit, multi-edit, notebook edit, ls, glob, grep. It runs inside the runner process, as the runner's user, so OS permissions are the boundary. Pure so that container mode could reuse it later. |
+| **sshagent** | `internal/workspace/sshagent` | The restricted per-session ssh-agent ([chapter 2, 2.14](02-Background#214-host-mode-background-secrets-you-can-use-but-not-read-m7)): `List` and `Sign` only, user-auth requests only, host binding. |
+| **broker** | `internal/workspace/broker` | The local HTTPS proxy: per-session CA with name constraints (`ca.go`), credential injection (`cred.go`), registry token exchange (`registry.go`). |
+| **secrets** | `internal/secrets` | AES-256-GCM seal/open, the key from `MIRAFLEET_SECRETS_KEY`, the key-check value, `Rekey`. Central only: a test (`deps_test`) keeps `secrets`, `hostx`, `broker` and `sshagent` out of the orchestrator and macOS/Windows builds. |
+| **Credential holder** | `internal/runner/creds.go` | The runner's **in-memory** set of delivered credentials. Replaced atomically on each `creds_sync`. |
+| **Host ops glue** | `internal/runner/hostops.go`, `internal/runner/events.go` | Dispatches the new ops (`workspace.fs`, jobs, output paging) to hostx; wires a session's agent socket, broker and environment; sends aggregated usage events. |
+| **Credential service** | `internal/service/credentials.go` | Central's logic: set, list (masked), delete, assign, unassign, rotate, delivery, placement by credentials, the GitLab self-rotation client. |
+| **Dispatch** | `internal/service/{fsdispatch.go,jobs.go}`, `internal/central` | Routes `workspace.fs`, `workspace.job_*` and `workspace.output_read` to the runner (same ownership, confirm and audit checks as `workspace.exec`). |
+| **Events** | `internal/service/events.go` | Ingests runner usage events as audit rows with source `runner`. |
+| **GUI** | `internal/gui/handlers_credentials.go` | The **Credentials** page at `/credentials`. |
+| **Operator side** | `internal/orch`, `internal/mcpserver/{tools_fs,tools_bash,tools_ws}.go` | The new MCP tools, the upload/download transfer, and `.mirafleet.yaml` fields `remote` and `workdir`. |
+
+```mermaid
+flowchart LR
+  MAC["Mac: Claude Code<br/>+ mirafleet mcp"]
+  CEN(["central<br/>credentials (encrypted)"])
+  subgraph VM["VM, one OS user (dev)"]
+    RUN["runner process<br/>non-dumpable<br/>credential holder (memory)"]
+    AG["sshagent<br/>agent.sock"]
+    BR["broker<br/>127.0.0.1"]
+    SH["agent's shell,<br/>git, build jobs"]
+  end
+  GL["gitlab.example.com"]
+  MAC -- "MCP tool call (bash, edit...)" --> CEN
+  CEN -- "workspace@ channel: fs, job, creds_sync" --> RUN
+  RUN -- "starts as the same user" --> SH
+  SH -- "SSH_AUTH_SOCK" --> AG
+  SH -- "HTTPS_PROXY" --> BR
+  AG -- "signed login" --> GL
+  BR -- "TLS + injected header" --> GL
+```
+
+*Look at where the credentials sit: encrypted on central, in memory in the runner, and the shell
+reaches them only through the agent socket and the broker.*
+
+Facts to remember about a host runner:
+
+- **One OS user, one runner.** `runner join` and `runner run` run as an ordinary unprivileged user
+  (say `dev`). The runner refuses to start as uid 0, with any Linux capability, or if `$HOME` or the
+  state directory is group- or world-writable. Its config and state default to that user's XDG
+  directories (`$XDG_CONFIG_HOME/mirafleet`, `$XDG_STATE_HOME/mirafleet`), so it needs nothing outside
+  the home directory. A second runner on the same VM is a second user (`qa`), enrolled separately.
+- **Config.** `workspace.yaml` takes `executor: host` plus an optional `host:` block (`root`, `cleanup.delete_after`,
+  `job_max`, `corporate_ca_file`). A host runner takes no image, no resource limits and no egress
+  list: the VM and its firewall are the boundary. <!-- verify: exact keys of the host: block in internal/workspace/wsconfig/config.go (root, cleanup.delete_after, job_max, corporate_ca_file) -->
+- **Directories.** Each session gets `<root>/sessions/<slug>` (mode `0700`; `<slug>` derives from
+  the session id). A project may share a named directory instead: `workdir: NAME` in
+  `.mirafleet.yaml` resolves to `<root>/work/<name>` (names match `^[a-z0-9][a-z0-9._-]{0,62}$`,
+  host fleets only, symlinks refused). Closing a workspace stops its processes and closes its
+  agent socket and broker session, but **keeps the directory**; reopening the same session
+  reattaches. The runner labels workspaces `mirafleet.session` and `mirafleet.workdir`, so
+  reattach is by session. A second open of a session that is still held is refused
+  (`ErrRefused`). <!-- verify: concurrent open of the same session refused (ErrRefused), host layout <root>/sessions/<slug> and <root>/work/<name>, labels, per notes (d652c77) -->
+- **One operator at a time.** A host runner is held by the operator who has live workspaces on it.
+  Another operator's `workspace_open` gets `runner busy, in use by durga` and placement skips the
+  runner. The hold is released when the last live workspace ends. It is enforced inside the store's
+  reserve transaction, with no extra table.
+- **Credentials are placed.** A fleet with credentials requested only places on a runner that holds
+  every one of them; asking for a credential on a non-host fleet is a bad request.
+- **Restart safe.** Background jobs survive a runner restart (the systemd unit uses
+  `KillMode=process`) and the runner re-adopts open sessions and running jobs when it starts.
+- **Guarded host fleets** are allowed. Guarding means only the typed `confirm` equal to the fleet
+  name for mutating tools.
+
+#### Where the credentials flow (the short version)
+
+Central stores each credential encrypted. The admin assigns it to a runner or to a whole fleet; the
+effective set of a runner is the **union** of both. Central pushes that set to each connected host
+runner on connect and on every change, as a `creds_sync` operation inside the already-authenticated
+SSH connection. The runner keeps the values in memory only, and swaps the whole set atomically.
+[Flow 34](04-Flows#34-credential-assign-delivery-use-and-rotation) follows one credential
+from the GUI to a `git push`.
+
 ### Operator side
 
 On an operator's machine, a stack of packages turns the model's tool calls into calls to central.
@@ -380,13 +471,13 @@ text written by an attacker on a remote machine.*
 
 ### The admin GUI (M4)
 
-The admin GUI is a web front end for Dana. It lives **inside the central process**: not a second
+The admin GUI is a web front end for aarvee. It lives **inside the central process**: not a second
 program, not a separate service. `mirafleet central run` starts it unless you pass
 `-gui-listen off`.
 
 ```mermaid
 flowchart LR
-  BR["Dana's browser"]
+  BR["aarvee's browser"]
   GUI["internal/gui<br/>Server: Host check, headers,<br/>session, CSRF, handlers, templates"]
   BE["gui.Backend<br/>(narrow interface)"]
   SVC["internal/service<br/>Service"]
@@ -422,7 +513,7 @@ How it fits:
   neither) it serves your certificate. Otherwise it generates a self-signed one on first start
   under `<data>/gui/` and logs its fingerprint. Every start logs the URL, the fingerprint and,
   for a bind that is not loopback, a notice on how to restrict it.
-- **Why all interfaces by default?** So Dana can open it from her laptop without extra steps. The
+- **Why all interfaces by default?** So aarvee can open it from a laptop without extra steps. The
   price is that anyone on the network can reach the login page; chapter 5 section 5.12 shows why
   that is acceptable (and how to restrict it: `-gui-listen 127.0.0.1:8443` with `ssh -L`).
 - **Host allowlist.** Before any routing, `Server.buildHandler` checks the `Host` header against
@@ -449,15 +540,15 @@ route match, `requireAdmin` (session lookup through `service.GUIAuthenticate`), 
 | `internal/tokens` | Formats of join tokens (`mfj1.`) and registration codes (`mfr1.`), the host-key hash and the registration-code HMAC. Used by both central (to make and check) and the clients (to parse). |
 | `internal/keys` | Generating and loading Ed25519 keys, refusing private keys that others can read, and the `known_hosts`-style pinning callback. |
 
-## Deployment at Acme
+## Deployment at MIRASTACK LABS
 
 This is where each program runs and what is listening where.
 
 ```mermaid
 flowchart TB
   subgraph LAPTOPS["Operator laptops (no listeners)"]
-    A["alice's laptop<br/>mirafleet mcp"]
-    B["bob's laptop<br/>mirafleet mcp"]
+    A["durga's laptop<br/>mirafleet mcp"]
+    B["kalyan's laptop<br/>mirafleet mcp"]
   end
 
   subgraph CH["Central host: central.example.com"]
@@ -468,9 +559,9 @@ flowchart TB
     L1 --- P
     L2 --- P
     L3 --- P
-    ADMIN["Dana's shell on the central host<br/>mirafleet central ..."]
+    ADMIN["aarvee's shell on the central host<br/>mirafleet central ..."]
     ADMIN --> L2
-    BROWSER["Dana's browser<br/>(any machine that can reach 8443)"]
+    BROWSER["aarvee's browser<br/>(any machine that can reach 8443)"]
     BROWSER --> L3
   end
 
@@ -503,10 +594,10 @@ Facts to remember:
   traffic to `central.example.com:2222`. (NAT, "network address translation", is the router feature
   that lets many private machines share one public address; it lets traffic out but blocks
   unsolicited traffic in, which is exactly what a dial-out runner needs.)
-- **Operators dial out too.** `alice` and `bob` run `mirafleet` on their laptops, which connect to
+- **Operators dial out too.** `durga` and `kalyan` run `mirafleet` on their laptops, which connect to
   central and make requests.
 - **Admins act on the central host.** Lifecycle changes (approve, disable, enable, revoke), fleet
-  and token creation, registration codes and audit reading are done by Dana running
+  and token creation, registration codes and audit reading are done by aarvee running
   `mirafleet central ...` on the central host itself. They go through the admin socket, never over
   the network. See [Security](05-Security) for why. The admin GUI is the one exception to
   "never over the network": it is a web page, so it needs its own defences (login, sessions,
@@ -527,7 +618,7 @@ flowchart LR
   end
 
   subgraph OPDOM["Operator domain"]
-    OPK["operator key<br/>(alice)"]
+    OPK["operator key<br/>(durga)"]
   end
 
   subgraph CENDOM["Central domain (one trust point)"]
@@ -622,19 +713,23 @@ allowlist permits. The runner-side guard bounds the damage but cannot remove it.
 | Operator `known_hosts`, `contexts.yaml` | `mcp login` | The operator's machine | same directory | Pins central; names the centrals (contexts), default fleets and the output cap. No secrets. |
 | `.mirafleet.yaml` (project default) | The project's authors | Inside a project (often committed) | the project root | Only `fleet` and `context` names. Never an address, key or cap, so a cloned repo cannot add a central. |
 | Session handoff file | A Claude Code hook (SessionStart) | The operator's machine | `sessions/<hash>.json` in the state directory, owner-only | A session id such as `cc:<uuid>`. Not a secret: central still checks that the workspace belongs to the operator. |
-| **Join token secret** | `token create` (`tokens.NewJoinToken`) | Printed **once** to Dana, then carried by hand to the runner | Not stored in clear anywhere | Central stores only `SHA-256(secret)` in `join_tokens.secret_hash`. The runner uses the token once and never writes it to disk. |
+| **Join token secret** | `token create` (`tokens.NewJoinToken`) | Printed **once** to aarvee, then carried by hand to the runner | Not stored in clear anywhere | Central stores only `SHA-256(secret)` in `join_tokens.secret_hash`. The runner uses the token once and never writes it to disk. |
 | **Registration secret** (32 bytes) | `central init` (`InitRegistrationSecret`) | Central | `settings` table, key `registration_secret`, inside `<data>/mirafleet.db` (mode `0600`) | Nobody. Registration *codes* are derived from it every 60 seconds. Never logged, never audited. |
-| Registration code (60 s) | `central operator code` | Shown to Dana, passed to an operator | Not stored | Valid only in its own 60-second step. |
+| Registration code (60 s) | `central operator code` | Shown to aarvee, passed to an operator | Not stored | Valid only in its own 60-second step. |
 | Admin socket | `central run` | Central | `<data>/admin.sock`, mode `0600` | Same-UID processes only. |
-| **GUI TLS key and certificate** | `central run` (first GUI start), unless Dana passes `-gui-cert` / `-gui-key` | Central | `<data>/gui/tls.key` (`0600`) and `tls.crt`, in a `0700` directory | Nobody. The certificate's fingerprint is logged and shown on the Account screen so Dana can check it. |
-| **GUI setup token** | `service.EnsureGUISetup` (first start, or `central gui reset-admin`) | Central | Hash in table `gui_setup`; the clear token only in `<data>/gui/setup-token` (`0600`), deleted after setup | Dana, who reads the file. Never logged, never audited. Single use, valid 24 h. |
+| **GUI TLS key and certificate** | `central run` (first GUI start), unless aarvee passes `-gui-cert` / `-gui-key` | Central | `<data>/gui/tls.key` (`0600`) and `tls.crt`, in a `0700` directory | Nobody. The certificate's fingerprint is logged and shown on the Account screen so aarvee can check it. |
+| **GUI setup token** | `service.EnsureGUISetup` (first start, or `central gui reset-admin`) | Central | Hash in table `gui_setup`; the clear token only in `<data>/gui/setup-token` (`0600`), deleted after setup | aarvee, who reads the file. Never logged, never audited. Single use, valid 24 h. |
 | **GUI admin password hash** | The setup form or the Account screen | Central | `gui_admins.pw_hash`, an Argon2id string | Nobody. The password itself is never stored. |
-| **GUI session token** | `service.GUILogin` / `CompleteGUISetup` | Dana's browser only | Cookie `__Host-mf_session`; central stores only `SHA-256(token)` in `gui_sessions.token_hash` | Nobody. A copy of the database cannot be turned back into a cookie. |
+| **GUI session token** | `service.GUILogin` / `CompleteGUISetup` | aarvee's browser only | Cookie `__Host-mf_session`; central stores only `SHA-256(token)` in `gui_sessions.token_hash` | Nobody. A copy of the database cannot be turned back into a cookie. |
 | Data-dir lock | `central init` / `central run` | Central | `<data>/central.lock` (`flock`) | Keeps a second central off the same directory. |
 | Runner `workspace.yaml` | The runner's admin | The runner host (workspace runners only) | `/etc/mirafleet/workspace.yaml` (`-workspace`) | Nobody else. This is the workspace-mode boundary: image allowlist, limits, network modes, env allowlist, executor settings. |
 | **OpenSandbox API key** | The runner's admin (OpenSandbox's own key) | The runner host only | The file named by `opensandbox.api_key_file` in `workspace.yaml`; must be mode `0600` or `0400` and owned by the runner's user | Never in env or argv, never logged, never passed into a sandbox. The runner refuses to start if the file is missing or loose. |
 | **Node CA and certificates** (OpenSandbox executor) | `mirafleet runner tls-init -dir DIR` | The OpenSandbox host (the same machine as the runner) | `ca.pem`, `front.pem`, `front-key.pem`, `client.pem`, `client-key.pem`, all mode `0600` in a `0700` directory | The CA's private key is discarded right after signing. The front holds its server key; the runner holds the client key (mTLS). The runner may also pin the front's public key (`pin_sha256`). |
 | Workspace directories | `workspace.Create` | The workspace runner | `<containerd.root>/<ws_id>`, default `/var/lib/mirafleet/ws`; root-owned `0700` | The files an agent wrote. Not secret by design: **never put credentials in a workspace**. |
+| **Secrets master key** (32 bytes) (M7) | `mirafleet central keygen` | Central host | `MIRAFLEET_SECRETS_KEY` in a `0600` environment file read by `central run` | Nobody. The database stores only a key-check value (an HMAC of a constant). If it is lost, every stored credential is lost. |
+| **Credential values** (M7) | `central credential set` or the GUI | Central, then runner memory | `credentials.ciphertext` in `mirafleet.db` (AES-256-GCM); on a host runner **in memory only**, never on disk, in env or in argv | The runner that holds the assignment. The agent can use them through the agent socket and the broker, never read them. |
+| Per-session CA, agent socket (M7) | The host runner, per session | The VM | CA key in runner memory only; `agent.sock` (`0600`) and the CA certificate `ca.pem` (public), in the session's private directory (`0700`) <!-- verify: exact location of the session state dir; docs/M7.md says $XDG_STATE_HOME/mirafleet/sessions/<sid>/, while the code (hostx.SessionDir, runner.SessionHooks) keeps agent.sock, ca.pem, ssh_config, out/ and jobs/ in the session directory the executor reports -->   | The agent's processes can connect to the socket and trust the CA; neither is a secret. |
+| Host runner state (M7) | `runner join` as the runner's user | The VM | `$XDG_CONFIG_HOME/mirafleet` (config, enrolment key), `$XDG_STATE_HOME/mirafleet` (sessions, job logs, outputs, local audit) | The enrolment key is readable by the same OS user (an accepted gap, [5.14](05-Security#514-host-mode-and-credentials-m7)). |
 | **The agent's AI API key** | The operator | The operator's laptop only | Environment of Claude Code | Never sent to central, never to a runner, never into a workspace. The env denylist (`*_API_KEY`, `ANTHROPIC_*`, ...) refuses to forward such names. |
 
 **Where the operator's files live, per operating system** (`internal/opconf`; setting
@@ -741,11 +836,91 @@ One detail: "client disconnect cancels an admin `exec`" (for example pressing Ct
 `mirafleet central exec`) works only on Linux, because it depends on a hang-up signal that macOS
 does not report reliably. On other systems the request still ends at its own timeout.
 
+## Distribution: how the parts reach a machine (M6)
+
+The architecture above is the same however mirafleet is installed. What M6 adds is *where each
+program comes from* and *who starts it*. It is still one static binary; the channels differ in
+how they put it on a machine and what surrounds it.
+
+```mermaid
+flowchart LR
+  TAG["git tag vX.Y.Z"] -->|"release.yml builds"| ART["archives, .deb .rpm .apk,<br/>checksums.txt + signature"]
+  TAG -->|"image job"| IMG["OCI image<br/>docker.io + ghcr.io"]
+  TAG -->|"npm job"| NPM["npm: wrapper +<br/>6 platform packages"]
+  TAG -->|"brew job"| BREW["Homebrew tap"]
+  ART -->|"dpkg / rpm"| CEN["central host<br/>systemd unit"]
+  ART -->|"dpkg / rpm"| RUN["runner host<br/>systemd unit"]
+  IMG -->|"docker / Compose"| CEN
+  IMG -->|"Compose"| RUN
+  ART -->|"install.sh, install.ps1"| OP["operator laptop<br/>mirafleet mcp"]
+  NPM -->|"npx"| OP
+  BREW -->|"brew install"| OP
+```
+
+*Look at the three kinds of target: only the central and runner hosts run a service. The
+operator laptop just runs `mirafleet mcp` when a harness starts it.*
+
+| Program | Packages (Linux) | Image and Compose | Operator channels |
+|---|---|---|---|
+| central | `mirafleet-central.service`, user `mirafleet`, data in `/var/lib/mirafleet/central`, config `/etc/mirafleet/central.env` | `central` plus a one-shot `central-init`, volume `/var/lib/mirafleet` | none |
+| runner, actions mode | `mirafleet-runner.service`, user `mirafleet`, needs an `actions.yaml` | the image runs it; `deploy/compose/runner/` | none |
+| runner, container workspaces | `mirafleet-runner-workspace.service`, runs as root, `After=containerd.service` | not supported (needs host containerd) | none |
+| runner, host mode (M7) | a user unit and a `mirafleet-runner@.service` template, one OS user per runner | not supported (needs a real OS user) | none |
+| `mirafleet mcp` | the binary is in the package too | the image is not used for this | Homebrew, `install.sh`, `install.ps1`, npm, archive, plugin marketplace |
+
+<!-- verify: host-mode units (M7) are decided in docs/M6.md section 2.5 but not yet packaged on this branch -->
+
+Four facts that connect back to the architecture:
+
+- **Packages never start anything and never create runner users.** An admin enables the unit
+  after editing `/etc/mirafleet/`. The scripts never delete `/var/lib/mirafleet`, even when you
+  purge the package, so an uninstall cannot destroy the database or keys.
+- **The central unit is sandboxed** (`ProtectSystem=strict`, writes only to
+  `/var/lib/mirafleet/central`, no new privileges). It must still reach the same files as in
+  [Where does each secret and key live?](#where-does-each-secret-and-key-live): the admin
+  socket is in that directory, and the peer-UID check means admin commands run as the unit's
+  user: `sudo -u mirafleet mirafleet central ...`. In a container: `docker exec <c> mirafleet central ...`.
+- **The image is `FROM scratch` and runs as UID 65532.** It exposes 2222 and 8443; the GUI
+  certificate lives in the volume, so its fingerprint survives restarts. The documented
+  `docker run` and Compose files publish 8443 on `127.0.0.1` only. See
+  [section 5.12](05-Security#512-attacking-the-gui).
+- **Central still needs no internet.** Packages and images are fetched by the admin, not by
+  central. No channel adds a call home.
+
+For the commands, see [chapter 10](10-Operations); for the pipeline that builds all of this,
+see [RELEASING.md](https://github.com/mirastacklabs-ai/mirafleet/blob/main/docs/RELEASING.md) and [the code tour](08-Code-Tour).
+
+### Protocol levels
+
+Central, runners and operators are separate programs that an admin upgrades one at a time, so for
+a while they run different versions. To keep that safe, every release has a **protocol level**:
+one integer equal to the minor version while the major version is 0 (`v0.6.x` is level 6). It
+lives in `internal/protover` (`protover.Current`, `protover.Check`).
+
+The rule: central at level N accepts runners and operators at N and N-1. Anything else is refused
+with a message that names who must upgrade, such as "runner `db-1` is protocol 4, central needs 5
+or 6: upgrade mirafleet on that runner" or "central is protocol 6, this runner is 7: upgrade
+central first". A peer that sends no level counts as level 0 and is refused. Hence the **upgrade
+order: central first, then runners, then operators**.
+
+Without a rule, an old runner could meet a new central and fail in a confusing way halfway
+through a request (a field it does not know, a method that moved). A refusal at connect time
+turns that into one clear sentence.
+
+<!-- verify: protover.Check exists and is tested, but it is not yet wired into the heartbeat, `hello`, audit (`runner.refused_version`) or runner backoff; that is late-lane step L2 in docs/M6.md section 2.2 -->
+Status: the rule and its tests exist; wiring it into the heartbeat (`proto`), the operator
+`hello` and the audit log arrives with the late lane of M6, after M7. Until then no connection is
+refused for its level.
+
 ## Planned parts (not in the code yet)
 
-M1, M2, M3 and M4 (the admin GUI) are done and M5 (the orchestrator) is built. Next: M6
-(release). So you do not look for them: release packaging, systemd units, the package-manager and
-plugin-marketplace listings (M6). Also not built, by design: more than one GUI admin, roles,
+M1, M2, M3 and M4 (the admin GUI) are done, and M5 (the orchestrator) and M7 (host mode and
+credentials, above) are built. Not built yet: a container-mode version of the M7 file tools (the
+`fsops` package is pure Go, so wiring it into `ctrd` is a small follow-up; the new tools return
+`unsupported` on container fleets). M6 (release
+packaging, systemd units, the package-manager and plugin-marketplace listings) is in the
+repository but the first release is not published yet; see
+[the distribution view](#distribution-how-the-parts-reach-a-machine-m6). Not built, by design: more than one GUI admin, roles,
 single sign-on and two-factor login (enterprise features; `gui.Backend` is the seam). Workspace mode, the containerd executor
 and the OpenSandbox executor are **built** (M3, [M3.md](https://github.com/mirastacklabs-ai/mirafleet/blob/main/docs/M3.md)). The MCP stdio server, the
 Claude Code plugin and hooks, and the opencode and generic notes are **built** (M5,
@@ -754,20 +929,23 @@ jump hosts per context.
 
 ## Check your understanding
 
-1. Which processes in Acme's deployment listen on a network port, and which do not?
+1. Which processes in MIRASTACK LABS' deployment listen on a network port, and which do not?
 2. Why can the firewall in front of `db-1` block all inbound traffic and mirafleet still work?
 3. A developer wires the admin handler for `token.create` into the operator handler map by
    mistake. Which checks would still stop an operator from creating a join token?
-4. Where is the registration secret stored, and what does `alice` actually receive when she
-   registers?
+4. Where is the registration secret stored, and what does `durga` actually receive when they
+   register?
 5. If central is fully compromised, what stops the attacker from running any command on `db-1`?
 6. Why can a compromised central not make `build-1` start a privileged container with the host's
    `/etc` mounted? And why must the `build-1` host still be treated as sensitive?
 7. A runner is started with both `-actions` and `-workspace`. What happens, and why?
 8. Which package is the only one allowed to call `internal/apiclient`, and what does it refuse
    to send? Why is the model on the MCP side treated as untrusted input?
-9. Dana revokes `prod/db-1` from the GUI. Which code path runs, and how does the audit row show
+9. aarvee revokes `prod/db-1` from the GUI. Which code path runs, and how does the audit row show
    that it came from the GUI?
+10. A VM has users `dev` and `qa`, each with its own runner. Why are they two runners and not one
+    runner serving two users? Which Unix feature keeps `qa`'s tools out of `dev`'s files?
+11. Where does the plaintext of a GitLab deploy key exist in a running host-mode system?
 
 <details>
 <summary>Answers</summary>
@@ -785,8 +963,8 @@ jump hosts per context.
    and `action.run`. (c) `Service.CreateToken` calls `authorize(..., adminOnly=true)`, which
    requires `p.Kind == auth.KindAdmin` directly, independent of the policy.
 4. In the central database, in the `settings` table under `registration_secret`, mode `0600`.
-   Alice never receives the secret. She types or pipes a 60-second *code* derived from it and
-   gets back the status `active`; her own private key never leaves her machine.
+   Durga never receives the secret. Durga types or pipes a 60-second *code* derived from it and
+   gets back the status `active`; their own private key never leaves their machine.
 5. The runner's actions guard. It only runs actions defined in the runner's own `actions.yaml`,
    as an argv list without a shell, with parameters that fully match their regex. Central cannot
    change that file.
@@ -803,6 +981,13 @@ jump hosts per context.
 9. The handler calls `service.Lifecycle` through `gui.Backend`, the same method as the CLI, so it
    gets the same tombstone, kick, in-flight cancel and single-transaction audit row. The row has
    `source` = `gui` and the actor is the GUI username (principal kind `admin`).
+10. A host runner runs every tool as its own OS user, so a runner is exactly one user. Two users
+   means two enrolments (two join tokens, two keys) and credentials assigned to each separately.
+   Plain file permissions (home directories `0700`, session directories `0700`, sockets `0600`)
+   keep them apart.
+11. Briefly on central while it decrypts the value to push it, and in the memory of the one
+    runner that holds the assignment (and in the agent's signing code). Never on disk
+    in plaintext, never in an environment variable, argument list or child process.
 
 </details>
 

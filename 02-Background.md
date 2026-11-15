@@ -1,4 +1,4 @@
-> Generated from `docs/` at 267d7fd. Edit the source in the repository, not this page.
+> Generated from `docs/` at 824ce81. Edit the source in the repository, not this page.
 
 # 2. Background: the ideas mirafleet builds on
 
@@ -17,6 +17,13 @@
   `os.Root`.
 - The web basics behind the admin GUI (§2.12): HTTP, TLS certificates and fingerprints, cookies
   and sessions, same-origin, CSRF, CSP, DNS rebinding, HSTS, htmx fragments and Argon2id.
+- The release and distribution basics behind M6 (§2.13): semver and tags, checksum versus
+  signature versus provenance, keyless signing, SBOMs, packages and systemd units (user units
+  and linger), OCI images and registries, Compose, npm optional dependencies, Homebrew taps,
+  plugin marketplaces, protocol levels and the DCO.
+- For host mode (§2.14): SSH agent forwarding versus a broker, a TLS-intercepting proxy, secrets
+  at rest with a master key (AES-GCM), credential rotation, and how one OS user on a VM is
+  isolated from another (permissions, `ptrace`, `/proc`, "dumpable").
 
 Each section ends with **Why mirafleet needs this**. You can read the sections in any order and
 come back when a later chapter mentions one. Terms are also in the [glossary](Glossary).
@@ -47,12 +54,12 @@ make new stamps, so nobody can forge yours.
 
 ```mermaid
 sequenceDiagram
-    participant A as Alice's laptop (holds private key)
-    participant C as Central (holds Alice's public key)
+    participant A as Durga's laptop (holds private key)
+    participant C as Central (holds Durga's public key)
     C->>A: "Sign this challenge (unique to this session)"
     A->>C: signature made with private key
     C->>C: check signature with stored public key
-    Note over C: valid means Alice holds the private key
+    Note over C: valid means Durga holds the private key
 ```
 
 **Ed25519** is one particular signature algorithm. It is fast, has small keys (32 bytes for the
@@ -98,7 +105,7 @@ is just one use. SSH really provides:
   impersonating the server (see [pinning](#23-host-key-pinning-versus-trust-on-first-use)).
 - **User key.** The client's key pair. The server checks the client's signature against a list
   of keys it accepts. This is "public-key authentication".
-- **SSH user.** A name the client sends, such as `alice` or `root`. In normal SSH this maps to an
+- **SSH user.** A name the client sends, such as `durga` or `root`. In normal SSH this maps to an
   operating-system account. **In mirafleet it is a role label** and never maps to an OS account:
   `runner`, `operator` or `enroll`. The role decides what the connection may do.
 - **Channel.** A numbered, bidirectional byte stream inside the connection, with a *type* string.
@@ -149,7 +156,7 @@ runners, and cheap multiplexing. See [chapter 7](07-Protocols).
 
 ## 2.3 Host-key pinning versus trust-on-first-use
 
-Suppose Alice's first connection to `central.example.com:2222` meets a stranger instead: an
+Suppose Durga's first connection to `central.example.com:2222` meets a stranger instead: an
 attacker who intercepts the traffic and answers with *their* host key. This is a
 **man-in-the-middle** attack. How does the client know the key is central's?
 
@@ -171,8 +178,8 @@ mirafleet pins everywhere:
   reconnects keep checking the same key.
 - There is **no TOFU fallback** and no prompt, even when there is no terminal.
 
-An example with Acme: Dana generates the token on central and sends it to the `db-1` admin by a
-channel she trusts (her password manager, say). An attacker on the network can see the traffic
+An example with MIRASTACK LABS: aarvee generates the token on central and sends it to the `db-1` admin by a
+channel they trust (their password manager, say). An attacker on the network can see the traffic
 but cannot change the token, so cannot swap the host key. If the attacker presents their own key,
 `db-1` sees the hash mismatch and stops, *without handing over the secret*.
 
@@ -374,7 +381,7 @@ A **process group** is a set of Unix processes that can be signalled as one. The
 each action in its own group, so one kill signal stops the process and any children it started
 (a child left running would outlive its "cancelled" action).
 
-**Why revoke relies on it.** When Dana revokes `db-1` while a long action is running, three
+**Why revoke relies on it.** When aarvee revokes `db-1` while a long action is running, three
 things must happen quickly: the connection closes, the waiting `action.run` call stops, and the
 process on the runner dies. mirafleet gives each runner session its own context, and each
 `action.run` derives its context from **both** the request and the session. Revoke cancels the
@@ -706,7 +713,7 @@ the browser trusts. Central usually has no such signature, because it lives on a
 with no public name. So by default it makes a **self-signed certificate**: it vouches for itself.
 A browser warns about that, because anyone could have made such a certificate. The **fingerprint**
 is the SHA-256 hash of the certificate (section 2.4): a short value you can compare by eye.
-Dana reads the fingerprint in central's log, compares it with the one her browser shows and only
+aarvee reads the fingerprint in central's log, compares it with the one the browser shows and only
 then clicks "proceed". This is the same idea as the host-key check in section 2.3, done by a
 human. An admin who owns a real certificate passes `-gui-cert` and `-gui-key` instead.
 
@@ -727,8 +734,8 @@ a working cookie. Cookie flags matter:
 
 An **origin** is scheme + host + port (`https://central.example.com:8443`). The **same-origin
 policy** stops a page from one origin reading data from another. It does *not* stop a page from
-*sending* a request: a hostile page can make Dana's browser POST to central, and the browser adds
-her cookie. That is **CSRF** (cross-site request forgery). Defences: `SameSite` cookies, a
+*sending* a request: a hostile page can make aarvee's browser POST to central, and the browser adds
+aarvee's cookie. That is **CSRF** (cross-site request forgery). Defences: `SameSite` cookies, a
 secret **CSRF token** in every form that a foreign page cannot know, and checking the
 `Origin` / `Sec-Fetch-Site` headers the browser sends.
 
@@ -773,6 +780,260 @@ above is one of its defences, and the GUI is only as safe as the weakest one.
 
 ---
 
+## 2.13 Release and distribution basics
+
+M6 puts mirafleet into other people's hands. This section explains the words you meet in
+[RELEASING.md](https://github.com/mirastacklabs-ai/mirafleet/blob/main/docs/RELEASING.md), [chapter 10](10-Operations) and the release workflow.
+
+### Tags, versions and releases
+
+A **git tag** is a permanent name for one commit. mirafleet uses **semantic versioning**
+(semver): `vMAJOR.MINOR.PATCH`, such as `v0.6.0`. Patch means bug fixes, minor means new
+features, major means a breaking change. While the major number is 0 anything may still change,
+so mirafleet treats the minor number as the one that matters. A **pre-release** adds a suffix,
+such as `v0.6.0-rc.1` ("release candidate 1"): a rehearsal that users do not get by default.
+
+A **release** is what the project publishes for one tag: a GitHub page with downloadable files,
+plus the same build pushed to a container registry, npm and Homebrew. One tag makes every
+channel, so they all carry the same version.
+
+**Why mirafleet needs this.** If versions drifted between channels, "I run 0.6.0" would not tell
+you which code a user has. `tools/relgen` checks that every file holding a version agrees with
+the tag before anything is built.
+
+### Checksum, signature, provenance: three different promises
+
+raj, at MIRASTACK LABS, downloads `mirafleet_0.6.0_linux_amd64.tar.gz` for a spare server. How does it know the file is the real one?
+
+- A **checksum** is a **hash** (section 2.4) of the file, such as SHA-256. The project publishes
+  the expected hash in `checksums.txt`; you hash your download and compare. It catches a
+  corrupted or swapped download. It does not help if an attacker also replaced `checksums.txt`,
+  because they can write a matching hash.
+- A **signature** closes that hole: `checksums.txt` is signed, and you check the signature
+  against a public key (section 2.1). Only whoever holds the private key could have made it.
+- **Provenance** says where a file came from: this exact file was built by this workflow, in
+  this repository, from this commit. It is a signed statement (an **attestation**) that GitHub
+  records for each archive and package. A signature proves "the project approved this";
+  provenance proves "the project's own pipeline built it from public source, not someone's
+  laptop".
+
+mirafleet signs with **cosign** in **keyless** mode. Keyless means there is no long-lived private
+key to steal or lose. During the release GitHub gives the workflow a short-lived identity token;
+a service (Sigstore's Fulcio) turns it into a certificate that lives for minutes and says "this
+signature was made by workflow `release.yml` of `mirastacklabs-ai/mirafleet` on tag `vX.Y.Z`";
+the signature is also written to a public log. You verify by checking that certificate identity,
+not by holding a key. The signature bundle is `checksums.txt.sigstore.json`.
+
+**Why mirafleet needs this.** Runners hold real power over servers, and a tampered runner binary
+would be a perfect backdoor. `install.sh` always checks the checksum, and checks the signature
+too with `--verify-signature`. There is no Apple or Microsoft code signing; see
+[section 5.13](05-Security#513-supply-chain-and-releases).
+
+### SBOM
+
+An **SBOM** (software bill of materials) is a list of every library inside a program, with
+versions, like the ingredients on a food label. Each archive and package ships one, made by the
+tool `syft`. When a library gets a security advisory, users can search SBOMs to see whether they
+are affected. `THIRD_PARTY_LICENSES.txt` is the licence-text version of the same idea.
+
+### Linux packages and systemd
+
+A `.deb` (Debian, Ubuntu), `.rpm` (Red Hat family) or `.apk` (Alpine) is an archive that the
+system's package manager installs, upgrades and removes. mirafleet builds all three with
+**nFPM**, a tool that reads one description file. A package can also run small scripts when it
+is installed or removed.
+
+**systemd** starts and supervises services on most Linux servers. A **unit file** describes one
+service: which program to run, as which user, what to do when it crashes, and how much of the
+system it may touch (the sandbox lines). Two kinds matter here:
+
+- A **system unit** lives in `/usr/lib/systemd/system/` and runs for the whole machine, from
+  boot. Central uses one.
+- A **user unit** lives in `/usr/lib/systemd/user/` and runs as an ordinary user, who normally
+  must be logged in. **Linger** (`loginctl enable-linger dev`) tells systemd to keep that
+  user's services running without a login. Host-mode runners (M7) need it: the runner is the
+  user `dev`, and nobody is logged in as `dev` on a server.
+
+**Why mirafleet needs this.** A package gives an admin a sandboxed central with the right user,
+directories and file modes in one command, instead of by hand from a checklist.
+
+### Container images, registries, digests and Compose
+
+An **OCI image** is a container's frozen file system plus a start command, in an open standard
+format that Docker also uses. A **registry** is a server that stores images by name: Docker Hub
+is `docker.io`, GitHub's is `ghcr.io`. An image has **tags** (names such as `0.6.0` or `latest`,
+which can later be moved to a different image) and a **digest** (a SHA-256 of the image, which
+can never be moved). mirafleet pushes one build to two registries and both hold the same
+digest, so you can check it. The image is built `FROM scratch`: only the static binary and the
+licence files, no shell and no package manager. That is a very small attack surface, and the
+reason admin work uses `docker exec <container> mirafleet central …` rather than a shell.
+
+**Docker Compose** describes several containers, volumes and ports in one YAML file and starts
+them with `docker compose up`. `deploy/compose/` holds ready-made files for central, for a
+runner, and for a one-machine lab.
+
+**Why mirafleet needs this.** The image is the quickest way to run central, and the digest lets
+you prove that a pull from either registry gave you the same bytes.
+
+### npm, optional dependencies and the wrapper
+
+**npm** is the package manager for JavaScript, and `npx` runs a package without installing it
+for good. Many MCP clients start servers that way, so mirafleet publishes to npm even though it
+is a Go program. `@mirastacklabs/mirafleet` is a tiny launcher script; the real binary is in six
+**platform packages**, one per operating system and CPU. The launcher lists all six as
+**optional dependencies**: npm installs the one whose `os` and `cpu` fields match the machine
+and skips the others without an error. The packages have no install scripts, so nothing runs at
+install time. A **scope** (`@mirastacklabs/`) is the owner's prefix; only that organisation can
+publish under it. **Trusted publishing** lets the GitHub workflow publish without a stored
+password and attaches provenance to the package.
+
+### Homebrew, plugin marketplaces and the MCP Registry
+
+Homebrew is a package manager for macOS (and Linux). A **formula** is a small Ruby file that says
+where to download a program and what its checksum is. A **tap** is a GitHub repository of
+formulas that you add yourself: `brew install mirastacklabs-ai/tap/mirafleet`. A
+**marketplace** (Claude Code's) is a catalogue file, `.claude-plugin/marketplace.json`, that
+lists plugins and the git tag to fetch each from. The **MCP Registry** is a public directory of
+MCP servers; mirafleet is listed there by its npm package.
+
+### Protocol level and DCO
+
+A **protocol level** is one whole number saying which version of the wire protocol a program
+speaks. While the major version is 0 it equals the minor version (`v0.6.x` is level 6). Central
+accepts peers at its own level and one below, and refuses the rest with a message that says who
+must upgrade. See [chapter 10](10-Operations) for the upgrade order.
+
+The **DCO** (Developer Certificate of Origin) is a one-line promise, added to a commit as
+`Signed-off-by: Name <email>`, that you have the right to submit the change under the project's
+licence. It is the lightweight alternative to a contributor licence agreement, and a CI check
+(`dco.yml`) looks for it. Only the person who wrote the commit can make that promise. See
+[chapter 11](11-Contributing).
+## 2.14 Host mode background: secrets you can use but not read (M7)
+
+<!-- verify: section 2.14 describes M7 as decided in docs/M7.md; check names (session-bind@openssh.com, PR_SET_DUMPABLE, NameConstraints, AES-256-GCM) against internal/workspace/{sshagent,hostx,broker} and internal/secrets at reconciliation. -->
+
+Host mode ([chapter 1, section 1.4a](01-What-Is-Mirafleet#14a-host-mode-remote-development-on-a-vm-m7))
+runs the agent's commands directly on a VM, with no container wall. The agent also has to
+`git push` to a private GitLab, which needs a secret. The puzzle: **how do you let a program use a
+secret without letting it read the secret?** This section teaches the four ideas the answer uses.
+
+### Idea 1: using a key without holding it (SSH agent, forwarding, and a broker)
+
+Normally `ssh` reads your private key from a file such as `~/.ssh/id_ed25519` and signs a
+challenge with it (see [2.1](#21-public-key-cryptography-and-ed25519) and [2.2](#22-ssh)). Anything
+that can read that file can steal the key.
+
+An **ssh-agent** is a small program that holds keys in memory and offers a Unix socket
+([2.11](#211-unix-sockets-file-permissions-and-umask)). `ssh` connects to the socket (the path is in
+the environment variable `SSH_AUTH_SOCK`) and says "sign this challenge for key X". The agent
+signs and returns the signature. The key never leaves the agent. The agent protocol has other
+requests too: add a key, remove one, lock the agent, list keys.
+
+**Agent forwarding** (`ssh -A`) lets a remote machine reach *your* agent through the SSH
+connection. It is convenient, and it has a known problem: anyone with root on the remote machine
+(or the same user) can ask your agent to sign things for as long as you are connected. A
+forwarded agent is a **signing oracle**: you cannot read the key, but you can make it sign.
+
+mirafleet does not forward an agent from the Mac. Instead the runner starts a **restricted
+agent per session** (`internal/workspace/sshagent`) that:
+
+- answers only `List` and `Sign` (no add, remove, lock or key export);
+- signs only one kind of request, an SSH *user-authentication* request for the SSH user named in
+  the credential (usually `git`). It parses what it is asked to sign and refuses anything else, such
+  as a certificate signature or a random blob someone wants signed by "your" key;
+- with **host binding** (the OpenSSH extension `session-bind@openssh.com`, OpenSSH 8.9 and later) the
+  client tells the agent *which server it is talking to*. The agent signs only if that server's host
+  key is in the credential's pinned `known_hosts`. Without binding, an attacker could point `ssh` at
+  their own server and use the agent to sign a login there.
+
+The agent still works as an oracle against the pinned hosts, and that **residual risk** is accepted
+and documented ([section 5.14](05-Security#514-host-mode-and-credentials-m7)).
+
+**HTTPS has no agent.** Tokens go in an `Authorization` header that the client builds itself. So
+the runner runs a **broker**: a small local proxy (`internal/workspace/broker`) on
+`127.0.0.1`. The tools are told to use it (`HTTPS_PROXY`). When a tool opens a connection to
+`gitlab.example.com`, the broker does a **TLS interception** (the same trick corporate "inspection"
+proxies use, here for a good reason): it terminates the TLS connection itself, using a certificate
+for that one host issued by a **per-session certificate authority** (CA), adds the
+`Authorization` header, opens its own verified TLS connection to the real server and passes the
+data both ways. The tool trusts the broker because the runner puts the session CA into the tools'
+trust list (`SSL_CERT_FILE`, `GIT_SSL_CAINFO`, `NODE_EXTRA_CA_CERTS` and friends). Two details
+keep this safe:
+
+- The CA carries a **name constraint**: its certificates are valid only for the hosts of that
+  session's credentials. Even if a process steals the CA certificate, it cannot mint a certificate
+  for `bank.example.com`. And the CA's private key exists only in the runner's memory.
+- Connections to any other host are a plain tunnel (`CONNECT`): the broker does not look inside.
+
+Docker and container-registry logins add a wrinkle: the registry answers `401` with a "get a
+token from this URL" hint, the client fetches a short-lived **JWT** (a signed token) and retries.
+The broker does that exchange itself, so the agent never sees a JWT either.
+
+**Why mirafleet needs this.** An SSH agent socket and a local broker are the only two things
+about the secret that the agent's processes can touch. Neither will hand out the secret itself.
+
+### Idea 2: secrets at rest with a master key
+
+Central must store the secrets so it can send them to runners. A database holding passwords in
+clear text means that a stolen backup is a stolen company. So central stores each value
+**encrypted**, using **AES-256-GCM** (from Go's standard library, `internal/secrets`):
+
+- **AES-256** is a block cipher (a scrambling function that needs a 32-byte key to unscramble).
+- **GCM** is a mode that also produces an *authentication tag*: change one byte of the stored
+  data and decryption fails. That is called *authenticated encryption*.
+- Every value gets a fresh random **nonce** (a number used once, 12 bytes). Reusing a nonce with
+  the same key is a catastrophic mistake in GCM, so it is random per value.
+- The **associated data** (AAD) is extra text that is authenticated but not stored encrypted. The
+  AAD is the credential's id and version, so a ciphertext cannot be copied from one credential
+  row to another and still decrypt.
+
+The key itself, the **master key** (32 random bytes, base64), is *not* in the database. Central
+reads it from the environment variable `MIRAFLEET_SECRETS_KEY`, which aarvee puts in a `0600` file
+and generates with `mirafleet central keygen`. The database stores only a **key-check value**
+(an HMAC of a constant, [2.4](#24-hashes-hmac-and-constant-time-comparison)), so central can notice
+at start-up "the key is missing or wrong" and refuse to start rather than quietly produce garbage.
+`central secrets rekey` re-encrypts everything under a new key in one transaction.
+
+**Why mirafleet needs this.** Copying `mirafleet.db` (a backup, a disk image) no longer leaks the
+credentials. The honest limit: someone who gets *both* the database and the environment (for
+instance root on the central host) gets everything. Central stays a single trust point.
+
+### Idea 3: credential rotation
+
+Secrets should expire. A **rotation** replaces a credential's value with a new one and retires the
+old one. Why it matters: if a token leaked six months ago, rotation caps the damage to its
+lifetime. In mirafleet a rotation is just "replace the value": central pushes the new value to every
+runner that holds it, and the runner swaps its in-memory set atomically, so the next `git push`
+uses the new token without restarting anything. An **expiry** date warns early (14 days ahead), and
+for GitLab project access tokens central can rotate by itself (`rotate: gitlab_self`): it calls
+GitLab's "rotate this token" API using the token itself, stores the new value, and pushes it. Why
+central does that and not the runner: the runner's process must not need to reach out and write
+secrets into the database; central is already the place that stores them.
+
+### Idea 4: OS-user isolation on a VM
+
+Host mode has no container, so isolation between things on a VM is plain Unix:
+
+- Each **user** (a number called the *uid*) owns files. With home directories at mode `0700`,
+  user `qa` cannot enter `/home/dev`. This is the wall between two runners on one VM.
+- **Same-user processes are not isolated by default.** The agent's shell and the runner both run as
+  `dev`. Two Linux features let a process spy on another process of the same user:
+  - **`ptrace`** lets a process attach to another (debuggers use it) and read its memory.
+  - **`/proc/<pid>/`** exposes a process's environment (`environ`), command line, memory (`mem`),
+    open files (`fd`), and more, and the same user may normally read them.
+- A process can ask the kernel to be **non-dumpable** (`prctl(PR_SET_DUMPABLE, 0)`). The kernel then
+  denies `ptrace` attach and denies other non-root processes access to `/proc/<pid>/{mem,environ,
+  fd,...}`, and writes no core dump. The runner does this as its very first act, **before any secret
+  is loaded**. That is what stops an agent running as the same user from reading the secrets out of
+  the runner's memory.
+- `root` can still read anything. Host mode never claims to defend against root on the VM.
+
+**Why mirafleet needs this.** These four ideas together make "use without reading" real on a VM
+with no container. [Chapter 3](03-Architecture#host-mode-the-m7-runner) shows the
+components; [chapter 5.14](05-Security#514-host-mode-and-credentials-m7) attacks them.
+
+---
+
 ## Check your understanding
 
 1. A runner has a private key and central has its public key. What does the runner prove during
@@ -790,9 +1051,18 @@ above is one of its defences, and the GUI is only as safe as the weakest one.
 7. An attacker in a workspace creates a symlink `/workspace/x -> /etc/shadow`. What stops
    `workspace.read_file` from returning the host's file?
 8. A page on `evil.example` contains a hidden form that POSTs to `central.example.com:8443`.
-   Dana's browser holds a valid session cookie. Name two things that stop the request from
+   aarvee's browser holds a valid session cookie. Name two things that stop the request from
    working.
 9. Why is SHA-256 a poor way to store a password, and what does Argon2id do differently?
+10. An attacker swaps both a release archive and `checksums.txt` on a mirror. Which check still
+    catches it, and what does that check prove?
+11. Why can a user unit for a host-mode runner stop at logout, and what stops that?
+12. Why is a forwarded ssh-agent called a "signing oracle", and which two restrictions on
+   mirafleet's per-session agent reduce that?
+13. Why does the credential store use a random nonce per value, and what happens if someone copies
+   one credential's ciphertext into another credential's row?
+14. A process running as the same user as the runner tries `cat /proc/<runner pid>/environ` and
+    `gdb -p <runner pid>`. Why do both fail, and what would still work for the root user?
 
 <details>
 <summary>Answers</summary>
@@ -827,5 +1097,19 @@ above is one of its defences, and the GUI is only as safe as the weakest one.
    second. Argon2id is deliberately slow and memory-hungry (64 MiB per hash here) and uses a
    random salt per password, so each guess costs real time and memory and precomputed tables
    are useless.
+10. The cosign signature of `checksums.txt`. The attacker's `checksums.txt` has no valid
+    signature whose certificate names the `release.yml` workflow, so verification fails. (The
+    checksum alone would pass, because the attacker wrote a matching hash.)
+11. A user unit runs only while its user has a session. `loginctl enable-linger dev` keeps the
+    user's services running with nobody logged in.
+12. You cannot read the key from it, but anyone who can reach its socket can ask it to sign. The
+   mirafleet agent answers only `List` and `Sign`, signs only SSH user-authentication requests for the
+   credential's user, and (with host binding) only when the server's host key is pinned.
+13. Reusing a nonce with one GCM key breaks its security, so every value gets a fresh random
+   one. The associated data is the credential's id and version, so the copied ciphertext fails
+   its authentication tag and is refused.
+14. The runner set itself non-dumpable before loading any secret, so the kernel denies `ptrace`
+    attach and denies same-uid access to `/proc/<pid>/environ` and `mem`. Root can still read both;
+    host mode does not defend against root on the VM.
 
 </details>

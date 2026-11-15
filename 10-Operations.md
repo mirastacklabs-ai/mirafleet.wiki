@@ -1,13 +1,14 @@
-> Generated from `docs/` at 267d7fd. Edit the source in the repository, not this page.
+> Generated from `docs/` at 824ce81. Edit the source in the repository, not this page.
 
 # 10. Operations
 
 This chapter is for the person who installs and looks after a mirafleet deployment. It gives a
-complete walk-through for Acme, a reference for every command, the files each machine keeps, how
+complete walk-through for MIRASTACK LABS, a reference for every command, the files each machine keeps, how
 to write `actions.yaml`, and a table of error messages with fixes.
 
 ## What you will learn
 
+- The M7 set-up: a host-mode runner VM, credentials, the secrets key, rotation, the corporate CA, cleanup and a troubleshooting table (section 10.13).
 - How to install and run central, a runner and an operator, step by step, with the output you
   should see.
 - Every `mirafleet` command and flag, and which machine each one runs on.
@@ -25,9 +26,14 @@ to write `actions.yaml`, and a table of error messages with fixes.
   restrict it, certificates and fingerprints, `-gui-host`, a reverse proxy, recovery with
   `reset-admin`, sessions, and a troubleshooting table
   ([section 10.11](#1011-the-admin-gui-m4)).
+- The M6 additions: choosing an install channel, what the Linux package sets up, firewalling the
+  GUI, Compose, verifying checksums, signatures and provenance, upgrade order, the automatic
+  backup, rollback, and install troubleshooting ([section 10.12](#1012-install-upgrade-and-verify-by-channel-m6)).
 
-> **Status:** M1 to M5 are done. Next: M6 (release). There are no packages or
-> systemd units yet (planned for M6, see [PLAN.md](https://github.com/mirastacklabs-ai/mirafleet/blob/main/docs/PLAN.md)); you run the binary yourself.
+> **Status:** M1 to M5 and M7 (host mode) are built; M6 (release) is in progress. Sections 10.2 to 10.11 and 10.13 run the
+> binary by hand, which still works; packages, systemd units, the image and Compose are in
+> [section 10.12](#1012-install-upgrade-and-verify-by-channel-m6) and the unreleased M6 plan
+> ([PLAN.md](https://github.com/mirastacklabs-ai/mirafleet/blob/main/docs/PLAN.md)).
 > `mirafleet mcp` (no arguments) is the MCP server that Claude Code and other agents talk to;
 > `mirafleet mcp login`, `context` and `api` are the human operator tools. Where the guide shows
 > something planned, it says so.
@@ -37,15 +43,15 @@ to write `actions.yaml`, and a table of error messages with fixes.
 
 ## 10.1 The cast
 
-Acme has one central server and two fleets.
+MIRASTACK LABS has one central server and two fleets.
 
 | Thing | Name |
 |---|---|
 | Central | `central.example.com`, SSH port `2222` |
 | Fleets | `dev`, `prod` |
 | Runners | `build-1` (in `dev`), `db-1` (in `prod`) |
-| Admin | Dana, who runs `mirafleet central ...` on the central host and, since M4, can use the admin GUI at `https://central.example.com:8443` |
-| Operators | `alice`, `bob` (people or agents on laptops; registered keys, not Linux accounts) |
+| Admin | aarvee, who runs `mirafleet central ...` on the central host and, since M4, can use the admin GUI at `https://central.example.com:8443` |
+| Operators | `durga`, `kalyan` (people or agents on laptops; registered keys, not Linux accounts) |
 
 Who runs what:
 
@@ -53,7 +59,7 @@ Who runs what:
 |---|---|---|---|
 | `central.example.com` | Linux | `mirafleet central` | accepts TCP 2222 from runners and operators, and TCP 8443 (HTTPS) from the admin's browser; see [10.11](#1011-the-admin-gui-m4) for how to restrict 8443 |
 | `build-1`, `db-1` | Linux | `mirafleet runner` | **outbound only**: connect to central:2222; no open port |
-| alice's and bob's laptops | Linux, macOS, Windows (amd64 and arm64) | `mirafleet mcp` | outbound to central:2222 |
+| durga's and kalyan's laptops | Linux, macOS, Windows (amd64 and arm64) | `mirafleet mcp` | outbound to central:2222 |
 
 Central and runner refuse to start on other operating systems:
 `mirafleet: mirafleet central is supported on linux only (current: darwin)`.
@@ -272,23 +278,23 @@ host key:  SHA256:Qm9ndXNFeGFtcGxlRmluZ2VycHJpbnRPbmx5Rm9yRG9jcw
 
 The code changes every 60 seconds, so it is only useful for a short time; it is derived from the
 registration secret and the clock. Any number of operators may use one code within its window.
-Dana hands it to alice over a channel she trusts (a call, a chat to the person). The `host key` line is
+aarvee hands it to durga over a channel they trust (a call, a chat to the person). The `host key` line is
 the fingerprint of central's key, so the person can double-check out of band.
 
 ### Step 10: register the operator (`mcp login`)
 
-On alice's laptop:
+On durga's laptop:
 
 ```console
-$ echo "$REGISTRATION_CODE" | mirafleet mcp login central.example.com:2222 -name alice -code -
-registered operator "alice" (active); context "alice" -> central.example.com:2222 is now current
-config: /home/alice/.config/mirafleet
+$ echo "$REGISTRATION_CODE" | mirafleet mcp login central.example.com:2222 -name durga -code -
+registered operator "durga" (active); context "durga" -> central.example.com:2222 is now current
+config: /home/durga/.config/mirafleet
 ```
 
-This generates alice's key pair (first time only), connects with the host key pinned from the
-code, registers her public key under the name `alice`, saves central's key into `known_hosts`
-and records a **context** (name plus address) in `contexts.yaml`. bob does the same with
-`-name bob`. There is no approval step for operators: a valid code is the approval.
+This generates durga's key pair (first time only), connects with the host key pinned from the
+code, registers their public key under the name `durga`, saves central's key into `known_hosts`
+and records a **context** (name plus address) in `contexts.yaml`. kalyan does the same with
+`-name kalyan`. There is no approval step for operators: a valid code is the approval.
 
 ### Step 11: use it (`mcp api`)
 
@@ -332,8 +338,8 @@ $ mirafleet mcp api action.run '{"fleet":"dev","runner":"build-1","action":"hell
 ```
 
 Now the guarded `prod` fleet. Suppose `db-1` joined `prod` the same way as `build-1` joined
-`dev` (steps 4 to 7), its `actions.yaml` has a `tail-logs` action (see 10.5), and bob has
-registered like alice. `prod` was created with `-confirm`, so every call must carry
+`dev` (steps 4 to 7), its `actions.yaml` has a `tail-logs` action (see 10.5), and kalyan has
+registered like durga. `prod` was created with `-confirm`, so every call must carry
 `"confirm":"prod"`:
 
 ```console
@@ -356,13 +362,13 @@ them. Claude Code (and other agents) call the same methods through **MCP tools**
 
 ### Step 12: look at the audit log
 
-Dana looks at what bob's `tail-logs` call left behind:
+aarvee looks at what kalyan's `tail-logs` call left behind:
 
 ```console
 $ mirafleet central audit -since 1040 -limit 2
 ID    TIME                  SOURCE  ACTOR         ACTION      TARGET     OUTCOME  MESSAGE
-1041  2026-11-13T10:20:01Z  api     operator:bob  action.run  prod/db-1  start
-1042  2026-11-13T10:20:01Z  api     operator:bob  action.run  prod/db-1  ok
+1041  2026-11-13T10:20:01Z  api     operator:kalyan  action.run  prod/db-1  start
+1042  2026-11-13T10:20:01Z  api     operator:kalyan  action.run  prod/db-1  ok
 ```
 
 (The message column is empty for these rows. Both rows carry the same `request_id`,
@@ -721,7 +727,7 @@ central log. The tables are grouped by where you are when it goes wrong.
 | `conflict: conflict` (on login) | The name is held by another operator, or this key already belongs to a runner or a revoked operator. | Choose another name; revoked operators must use a new key (delete the config dir). |
 | `this data directory has already joined a central (runner.yaml exists); use a fresh -data directory` | `runner join` ran twice. | Use a new `-data`, or delete the old directory if you really want to start over. |
 | `host key does not match the pinned key (server presented SHA256:...)` | During join/login: the server's key is not the one in your token/code. Could be the wrong address, a rebuilt central, or an attack. | Do not continue. Verify the address and the fingerprint (`central operator code` prints it). |
-| `invalid name "Alice" (lowercase letters, digits, . _ -; max 63)` | Name rules. | Use a lowercase name. |
+| `invalid name "Durga" (lowercase letters, digits, . _ -; max 63)` | Name rules. | Use a lowercase name. |
 | `central address "central.example.com": ... missing port in address` | The address needs a port. | `central.example.com:2222` |
 
 ### Starting and running a runner
@@ -842,7 +848,7 @@ reusable, revoked keys are not).
 Every outstanding code dies. Operators that already registered keep working (they authenticate
 with their keys, not the code). To remove an operator, `central operator revoke NAME`.
 
-**An operator's laptop was stolen.** Dana runs `central operator revoke NAME` straight away. It closes the
+**An operator's laptop was stolen.** aarvee runs `central operator revoke NAME` straight away. It closes the
 live connection and cancels any running action. The thief cannot use the key afterwards.
 
 **How do I back up central?** See section 10.8.
@@ -862,7 +868,7 @@ Use absolute paths, avoid shell syntax, and check the user's permissions.
 row and an outcome row with the same `request_id`, plus the operator's name. Parameters appear
 in the start row, so never design an action that takes a secret as a parameter.
 
-**Is there a GUI?** Yes, since M4: a web console for Dana, served by central on port 8443
+**Is there a GUI?** Yes, since M4: a web console for aarvee, served by central on port 8443
 (section 10.11). It does nothing the CLI cannot do; both call the same service code, and the GUI's
 changes are in the same audit log with `source` `gui`. Use the CLI for scripts and the GUI for
 looking around and for one-off changes.
@@ -974,12 +980,12 @@ stays on the operator's laptop; only commands and file bytes cross
 5. cgroup limits: CPU, memory with swap equal to memory, pids; a soft disk quota on `/workspace`.
 6. What crosses: argv, allow-listed env and file bytes in; exit code, output and file bytes out.
 7. What cannot: host mounts, devices, the containerd socket, API keys, host networking.
-8. The LLM API key and the SSH key stay on alice's laptop; the agent never runs in the container.
+8. The LLM API key and the SSH key stay on durga's laptop; the agent never runs in the container.
 
 ### 10.9.1 What you are setting up
 
 - **A workspace fleet** on central (`fleet create -mode workspace`): the image allowlist, limits,
-  network mode and lifetimes, set by Dana. Alice cannot change them.
+  network mode and lifetimes, set by aarvee. Durga cannot change them.
 - **A workspace runner** per host: `mirafleet runner run -workspace /etc/mirafleet/workspace.yaml`.
   The runner's file is a second, independent policy. The **effective policy is the intersection**
   of fleet and runner: the runner builds the whole container spec itself from a fixed template and
@@ -1016,7 +1022,7 @@ unconfined profiles or host mounts: they cannot be configured.
 executor: containerd
 concurrent: 4
 max_age: 168h
-images: ["docker.io/library/golang@sha256:*", "ghcr.io/acme/dev@sha256:*"]
+images: ["docker.io/library/golang@sha256:*", "ghcr.io/mirastack/dev@sha256:*"]
 limits: {cpus: 4, memory: 8GiB, pids: 2048, tmpfs: 1GiB, disk: 20GiB, max_file: 64MiB, exec_max: 1h}
 network: [none, egress]
 env_allow: [LANG, LC_ALL, TERM, CI, GOFLAGS, NODE_ENV]
@@ -1140,13 +1146,13 @@ every start) holds the only host directories a workspace can touch:
 
 ### 10.9.5 Step by step: a containerd workspace fleet
 
-For Acme: central is running ([10.2](#102-install-and-run-step-by-step)); Dana adds a **new** fleet
+For MIRASTACK LABS: central is running ([10.2](#102-install-and-run-step-by-step)); aarvee adds a **new** fleet
 (a fleet's mode is fixed at creation, so on the central of the earlier walkthrough, where `dev` is an
 actions fleet, pick another name such as `dev2`). Everything below the first command runs on the
 **runner host**, as root, on a dedicated machine.
 
 ```bash
-# On central (as Dana): a workspace fleet. Digest-pinned image, no network, modest limits.
+# On central (as aarvee): a workspace fleet. Digest-pinned image, no network, modest limits.
 IMG=docker.io/library/golang@sha256:<64 hex digits you verified>
 mirafleet central fleet create dev -mode workspace -executor containerd \
   -image "$IMG" -images 'docker.io/library/golang@sha256:*' \
@@ -1374,30 +1380,30 @@ Nothing is installed on central or the runners for M5: a laptop is just another 
 
 ### 10.10.2 Log in, per OS
 
-Get a fresh code from Dana (Step 9: `mirafleet central operator code`; it lives 60 seconds and
-any number of operators can use one), then, on alice's laptop:
+Get a fresh code from aarvee (Step 9: `mirafleet central operator code`; it lives 60 seconds and
+any number of operators can use one), then, on durga's laptop:
 
 ```console
-$ echo "$CODE" | mirafleet mcp login central.example.com:2222 -name alice -code -
-registered operator "alice" (active); context "alice" -> central.example.com:2222 is now current
-config: /Users/alice/Library/Application Support/mirafleet
+$ echo "$CODE" | mirafleet mcp login central.example.com:2222 -name durga -code -
+registered operator "durga" (active); context "durga" -> central.example.com:2222 is now current
+config: /Users/durga/Library/Application Support/mirafleet
 ```
 
 On Windows, pipe the code in the same way (for example `$code | mirafleet mcp login
-central.example.com:2222 -name alice -code -` in PowerShell). The code is **never** a command-line
+central.example.com:2222 -name durga -code -` in PowerShell). The code is **never** a command-line
 argument: it would be visible in the process list and the shell history. The output's last line
 names the config directory; the table in section 10.4 lists the default for each OS. Check:
 
 ```console
 $ mirafleet mcp context list
-* alice	central.example.com:2222	default_fleet=-
+* durga	central.example.com:2222	default_fleet=-
 ```
 
 On Windows the first login creates `%LocalAppData%\mirafleet` with the protected permission list
 described in section 10.4. If the key's permissions are wrong later (someone copied the folder,
 a backup tool reset the permissions), the server will say it cannot use the key. Do not loosen
 anything; run `mirafleet mcp login` again after deleting the config directory if you need a new
-identity (the old one stays registered until Dana revokes it).
+identity (the old one stays registered until aarvee revokes it).
 
 ### 10.10.3 Contexts and project defaults
 
@@ -1522,8 +1528,8 @@ are written below as `code: message`; on the wire they are `{"error":{"code":"..
 | The harness shows the server as failed, or the tools are missing; Claude Code `/mcp` shows `plugin:mirafleet:mirafleet` failed | **`PATH`.** The harness started `mirafleet` and the system could not find it. A harness started from a desktop icon, an IDE or a service does not inherit your shell's `PATH`. On Windows it must be a real `mirafleet.exe`, not a `.cmd`/`.bat` wrapper. | `which mirafleet` (`where mirafleet` on Windows) in the same kind of environment; put the binary in a system-wide directory, or start the harness from a shell where it resolves. |
 | Tool error `unavailable: not set up: run `mirafleet mcp login ...`` | **Not set up.** No context, no key, an empty `known_hosts`, or the config directory cannot be found (no `%LocalAppData%`, no home). The server still starts and lists its tools. | `mirafleet mcp context list`. If empty, log in (10.10.2). If it lists contexts, the harness may run with another user or `MIRAFLEET_CONFIG_DIR` than your shell: compare. |
 | `unauthenticated: the operator key cannot be used: run `mirafleet mcp login ...`` | The key file is unreadable or its permissions are wrong (mode wider than 0600, or on Windows an owner or permission list that is not private). Detail is on stderr. | Fix who can read the file (`chmod 600`); on Windows, do not edit the list by hand, re-create the config directory. |
-| `unauthenticated: central rejected the operator key: run `mirafleet mcp login ...`` | Central does not know this key: your operator was revoked, you never registered, or Dana replaced central's database. | Ask Dana to check `central operator list`. A revoked operator needs a new key (delete the config directory and log in again). |
-| `unavailable: central's host key does not match the pinned key; the server may have been rebuilt or intercepted` | **Host-key pinning.** The key central presented is not the one saved in `known_hosts` at login. Either central was rebuilt (a new `central init` creates a new key), or someone is in the middle. No request was sent. mirafleet never trusts a new key automatically. | Do not just retry. Ask Dana for central's fingerprint (it is printed by `central operator code`, "host key") and compare. If the rebuild is expected, log in again with a fresh code: it replaces the pinned line for that address. |
+| `unauthenticated: central rejected the operator key: run `mirafleet mcp login ...`` | Central does not know this key: your operator was revoked, you never registered, or aarvee replaced central's database. | Ask aarvee to check `central operator list`. A revoked operator needs a new key (delete the config directory and log in again). |
+| `unavailable: central's host key does not match the pinned key; the server may have been rebuilt or intercepted` | **Host-key pinning.** The key central presented is not the one saved in `known_hosts` at login. Either central was rebuilt (a new `central init` creates a new key), or someone is in the middle. No request was sent. mirafleet never trusts a new key automatically. | Do not just retry. Ask aarvee for central's fingerprint (it is printed by `central operator code`, "host key") and compare. If the rebuild is expected, log in again with a fresh code: it replaces the pinned line for that address. |
 | `unavailable: cannot reach central` (one context) | **A dead context.** Wrong address, central down, firewall, or no network. Other contexts still work: `list_fleets` shows the dead one as an entry in `errors[]` and the rest as normal. | `mirafleet mcp context list` (is the address right?), check central is running and reachable on its port. `mirafleet mcp context remove NAME` drops a context you no longer use; `context use NAME` changes the current one. |
 | `bad_request: no context selected: pass `context` (one of a, b) or run `mirafleet mcp context use NAME`` | Several contexts and none is current, none given by flag or project file. | `mirafleet mcp context use NAME`. |
 | `not_found: unknown context "x" (known: ...)` | A flag, the project file or the model named a context you do not have. | Fix `.mirafleet.yaml` or the `-context` flag. |
@@ -1554,14 +1560,14 @@ are written below as `code: message`; on the wire they are `{"error":{"code":"..
 
 ### 10.11.1 What it is, and when to use it
 
-The admin GUI is a web console that **central itself serves** to Dana's browser. It shows what
-`mirafleet central ...` shows and lets her do the same changes, with a confirmation step on every
+The admin GUI is a web console that **central itself serves** to aarvee's browser. It shows what
+`mirafleet central ...` shows and lets aarvee do the same changes, with a confirmation step on every
 destructive one. It is not for agents or operators (they have no password and no way to reach it
 that matters), and it is not a second implementation: each click calls the same `service` method
 as the matching CLI command and leaves the same audit row, with `source` `gui` instead of `cli`
 ([chapter 8.11](08-Code-Tour#811-follow-a-revoke-click-in-the-gui-m4)).
 
-| Screen | What Dana does there | CLI equivalent |
+| Screen | What aarvee does there | CLI equivalent |
 |---|---|---|
 | Overview | Counts, runners waiting for approval, recent and denied audit rows; refreshes itself every 10 s | `runner list`, `audit` |
 | Fleets | Create a fleet, edit a workspace fleet's config, turn the confirm guard on or off | `fleet create`, `fleet workspace set`, `fleet set` |
@@ -1585,10 +1591,10 @@ setup page disappears once it has been used.*
 
 1. Central starts with no admin: it makes a setup token and stores only its SHA-256 and a 24 h expiry.
 2. It writes the token to `DATA/gui/setup-token` (mode 0600). The log names the file, never the token.
-3. Dana reads the file, opens `/setup` (every page redirects there) and checks the certificate fingerprint.
-4. She sends the token, a username and the password twice, with a CSRF token from a short-lived cookie.
+3. aarvee reads the file, opens `/setup` (every page redirects there) and checks the certificate fingerprint.
+4. aarvee sends the token, a username and the password twice, with a CSRF token from a short-lived cookie.
 5. `CompleteGUISetup`, one transaction: compare the hash, check expiry, insert the admin, delete the row.
-6. The token file is deleted and her first session starts (hash stored, cookie sent). `/setup` is now 404.
+6. The token file is deleted and aarvee's first session starts (hash stored, cookie sent). `/setup` is now 404.
 
 The first start of central prints something like this (shortened):
 
@@ -1600,7 +1606,7 @@ GUI is reachable on all interfaces (0.0.0.0:8443). To restrict it: -gui-listen 1
 Check that your browser's certificate fingerprint matches 3A:7F:...:C1 before you type the setup token or your password.
 ```
 
-What Dana does:
+What aarvee does:
 
 1. On the central host, as central's user: `cat /var/lib/mirafleet/central/gui/setup-token`. Anyone
    who can read that file can become the admin, which is why the data directory is mode 0700.
@@ -1609,13 +1615,13 @@ What Dana does:
    line in the log, and only if they match, continue.
 3. Paste the token, choose a username (lowercase letters, digits, `.`, `_`, `-`, as for an operator name) and a password of 12 to 256
    characters. There are no composition rules; a long passphrase is best.
-4. She lands on Overview. The token file is gone and `/setup` now answers 404.
+4. aarvee lands on Overview. The token file is gone and `/setup` now answers 404.
 
 **Why the fingerprint check matters.** On the first visit the browser has nothing to compare the
 certificate with. If someone on the network answered at `central.example.com:8443` before central
-did, Dana would type the setup token and then a new password into *their* page. The fingerprint in
-central's own log is the one thing they cannot fake. After the first visit, her browser remembers
-the certificate (or she imports it), and a change is a visible warning. The safest first visit is
+did, aarvee would type the setup token and then a new password into *their* page. The fingerprint in
+central's own log is the one thing they cannot fake. After the first visit, the browser remembers
+the certificate (or aarvee imports it), and a change is a visible warning. The safest first visit is
 through an SSH tunnel (section 10.11.3, option 1), where the traffic never touches the LAN.
 
 **The token expired, or the file is gone.** The token lives 24 hours. If it ran out, or someone
@@ -1637,7 +1643,7 @@ cost is that anyone who can reach port 8443 sees the login page. What they can d
 If your central server is on an untrusted network, tighten it. Pick one:
 
 1. **Loopback only, reach it by SSH tunnel.** Run `central run -gui-listen 127.0.0.1:8443`. From
-   her laptop, Dana runs `ssh -L 8443:127.0.0.1:8443 dana@central.example.com` and opens
+   a laptop, aarvee runs `ssh -L 8443:127.0.0.1:8443 aarvee@central.example.com` and opens
    `https://localhost:8443/`. The GUI is then not on the network at all, and `localhost` is
    always an accepted `Host`.
 2. **Off.** `-gui-listen off` starts no listener (the log says `GUI is off (-gui-listen off)`).
@@ -1673,13 +1679,13 @@ cookies need the `Secure` flag and a downgrade path is a way to get it wrong.
 **HSTS** (a header that tells the browser "only ever use HTTPS for this name") is sent **only with
 your own certificate**. With the self-signed one it would do harm: browsers apply HSTS to a whole
 host name regardless of port, so it would also hit other services on that host, and an HSTS site
-with a certificate error has no "proceed anyway" button, which would lock Dana out.
+with a certificate error has no "proceed anyway" button, which would lock aarvee out.
 
 ### 10.11.5 Host names (`-gui-host`) and the Host check
 
 Central answers only for **Host** values it knows, and replies `421 Unknown host name` to anything
 else, before it looks at the path. This stops DNS rebinding: a web page on `rebind.evil.example`
-whose DNS later points to central's address would make Dana's browser send requests to the GUI
+whose DNS later points to central's address would make aarvee's browser send requests to the GUI
 with the attacker's host name in them ([chapter 5](05-Security)). The accepted forms:
 
 | Form | Accepted when |
@@ -1692,7 +1698,7 @@ with the attacker's host name in them ([chapter 5](05-Security)). The accepted f
 
 Any port is accepted (tunnels and proxies change it). `0.0.0.0` is never accepted. A name that
 embeds an IP (`192-168-1-5.nip.io`) is refused unless you list it, because anyone can create such
-names. So if Dana reaches central as `central.example.com` through DNS, start it with
+names. So if aarvee reaches central as `central.example.com` through DNS, start it with
 `-gui-host central.example.com`; if you forget, you get the 421 page.
 
 ### 10.11.6 Behind a reverse proxy
@@ -1710,7 +1716,7 @@ central's certificate or be given your own) and forwards a `Host` that is on the
 ### 10.11.7 Passwords, sessions and recovery
 
 - **Sessions** live in the database, so they **survive a restart of central**. A session ends after
-  30 minutes without activity or 12 hours after login, whichever comes first, and Dana can have at
+  30 minutes without activity or 12 hours after login, whichever comes first, and aarvee can have at
   most 16 at once (the oldest is dropped). The idle timer counts clicks, not open tabs: the
   pages that refresh themselves every 10 s do not extend it.
 - **Changing the password** (Account screen, needs the current one) ends every other session at
@@ -1725,7 +1731,7 @@ central's certificate or be given your own) and forwards a `Host` that is on the
   ```
 
   The token goes to stdout, the note to stderr, so `$(...)` captures just the token. Every GUI
-  session ends at once and the setup page reopens; Dana chooses a username and a password again.
+  session ends at once and the setup page reopens; aarvee chooses a username and a password again.
   The audit log keeps the old admin's history and records `gui.reset_admin`. If you restart
   central before using the token and no file exists, central makes a new token and writes it to
   `gui/setup-token`. Recovery needs a shell on the central host on purpose: it can not be started
@@ -1785,47 +1791,592 @@ leave it out the hints say `CENTRAL:2222` and you replace it by hand.
   hash, so treat it as private.
 - You tried `mirafleet central gui reset-admin` once, on a test central, before you needed it.
 
+## 10.12 Install, upgrade and verify by channel (M6)
+
+Until now this chapter ran the binary by hand. M6 adds real install channels. This section
+explains the choices and the failure modes; the copy-and-paste steps are in
+[QUICKSTART.md](Quickstart), which this section does not repeat. The maintainers' side
+(how a release is made) is [RELEASING.md](https://github.com/mirastacklabs-ai/mirafleet/blob/main/docs/RELEASING.md) and [chapter 11.9](11-Contributing#119-releasing-the-dco-and-new-package-formats-m6).
+
+MIRASTACK LABS has spare servers and VMs. aarvee installs central on one, raj installs runners on
+the spare machines, and durga, kalyan and sid install the operator binary on their laptops. Each
+person uses the channel that fits their machine.
+
+### 10.12.1 Which channel for whom
+
+| Channel | For | You get | Notes |
+|---|---|---|---|
+| `.deb` / `.rpm` / `.apk` | central and runners on Linux | binary, systemd units, `/etc/mirafleet/`, example configs | Starts nothing and enables nothing. `.apk` has no systemd units. |
+| OCI image | central, and actions-mode runners | `docker.io/mirastack/mirafleet`, also `ghcr.io/mirastacklabs-ai/mirafleet`: the same image, same digest | `scratch` base: no shell, runs as UID 65532. No container-workspace or host mode inside the image (they need host containerd or a real OS user). |
+| Docker Compose | central, a runner, or a one-machine lab | `deploy/compose/{central,runner,lab}` | First-class install; image tag pinned to the release. |
+| Homebrew | operator laptops (macOS, Linux) | `brew install mirastacklabs-ai/tap/mirafleet` | Formula rendered from `checksums.txt`. |
+| `install.sh` / `install.ps1` | operators | binary only | Always checks the SHA-256. See 10.12.5. |
+| npm | operators whose harness config runs `npx` | `@mirastacklabs/mirafleet` | Binary comes in a platform package; no scripts run. |
+| Archive | anyone | binary, licences, quickstart | Check it against `checksums.txt` yourself. |
+| Claude Code plugin | operators | skill, commands, hooks | Marketplace `mirastacklabs`; needs the binary too. |
+
+Why packages and not only a binary? A package gives a system user, the directories with the right
+modes, and units that already carry the sandbox settings, so the safe setup is the default one.
+
+### 10.12.2 What the Linux package sets up
+
+- A system user and group `mirafleet` (home `/var/lib/mirafleet`, no login).
+- `/var/lib/mirafleet/central` and `/var/lib/mirafleet/runner`, mode 0700 owned by `mirafleet`;
+  `/var/lib/mirafleet/runner-ws`, 0700 root, for container workspaces.
+- `/etc/mirafleet/central.env`, mode **0600 root** (systemd reads it as root before dropping to
+  `mirafleet`, so it can hold a secret), and `/etc/mirafleet/runner.env`.
+- Three units: `mirafleet-central.service` (strict sandbox), `mirafleet-runner.service` (actions
+  mode, light sandbox, starts only if `runner.yaml` exists, i.e. after `runner join`) and
+  `mirafleet-runner-workspace.service` (root, container workspaces, after `containerd.service`).
+- Example configs in `/usr/share/doc/mirafleet/examples/`. There is **no live `actions.yaml`**: the
+  runner refuses to start without one, so you must write yours on purpose.
+
+The package never enables a unit and never deletes `/var/lib/mirafleet` or the user, not even on
+`purge`. Why? Deleting a database or a user on package removal is exactly the kind of mistake
+nobody can undo; wiping a machine is the admin's deliberate act. The maintainer scripts are
+idempotent (running them twice changes nothing), so a failed upgrade can be re-run.
+
+Admin commands must run as the unit's user, because the admin socket checks the caller's UID:
+`sudo -u mirafleet mirafleet central ...` (container: `docker exec <c> mirafleet central ...`).
+
+**Port 443 (or any port below 1024).** The strict sandbox gives central no capabilities, so it
+cannot bind a low port. Add a drop-in with `systemctl edit mirafleet-central`:
+
+```ini
+[Service]
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+```
+
+and set `MIRAFLEET_LISTEN=0.0.0.0:443` in `central.env`. You grant exactly one capability instead
+of weakening the whole sandbox.
+
+**Host-mode runner users (M7).** Host mode runs the agent as a real OS user on a VM, one runner
+per user. The package creates no such users; raj does it: `useradd -m dev`,
+`loginctl enable-linger dev` (without **linger** the user's systemd instance, and so the runner,
+stops when `dev` logs out), then as `dev` joins the runner and enables the **user unit**
+(`systemctl --user enable --now mirafleet-runner`). A second runner uses a second user such as `qa`.
+The alternative is the system unit `mirafleet-runner@dev`. See
+[QUICKSTART section 4](Quickstart#4-remote-development-on-a-vm-host-mode).
+
+<!-- verify: host-mode units (/usr/lib/systemd/user/mirafleet-runner.service, mirafleet-runner@.service), workspace-host.yaml and `central keygen` / MIRAFLEET_SECRETS_KEY are M7 files, absent on m6-now; confirm names and QUICKSTART anchor after L3 -->
+
+### 10.12.3 Firewalling and the GUI
+
+Port 2222 must be reachable by runners and operators. The Admin GUI listens on **all interfaces**
+(`0.0.0.0:8443`, self-signed certificate) by default, so either allow 8443 only from admins'
+networks, or put `-gui-listen 127.0.0.1:8443` in `MIRAFLEET_CENTRAL_ARGS` and reach it with
+`ssh -L 8443:127.0.0.1:8443`. The packages never touch the firewall. Compose publishes 8443 on
+`127.0.0.1` only unless you edit the file. Central needs no outbound access, except HTTPS to
+GitLab when host-mode token self-rotation is used (the image has no CA bundle, so that case needs
+a CA file mounted read-only). At the first visit compare the browser's certificate fingerprint
+with the one in the journal ([10.11](#1011-the-admin-gui-m4)).
+
+### 10.12.4 Compose in practice
+
+`deploy/compose/central/compose.yaml` has two services: a one-shot `central-init` (creates the
+host key, database and registration secret; safe to repeat) and `central`, which waits for it with
+`depends_on: condition: service_completed_successfully`. Data lives in a named volume, so
+`docker compose down` keeps it and **`docker compose down -v` deletes it**. A runner joins with a
+one-shot `docker compose run --rm runner runner join ... -token -` (token on stdin, so it is not
+in `ps`). `deploy/compose/lab` runs central, a runner and an operator on one machine for trying
+things out.
+
+With plain `docker run` the same two steps are two commands: `central init`, then `central run`.
+Without a shell in the image, read the GUI setup token with `docker compose cp` or `docker cp
+<container>:/var/lib/mirafleet/central/gui/setup-token -`.
+
+### 10.12.5 Verifying what you downloaded
+
+There are three different checks, and they prove different things:
+
+| Check | Proves | Does not prove |
+|---|---|---|
+| **Checksum** (`sha256sum -c checksums.txt`) | The file is the one listed: not corrupted, not swapped on a mirror. | Who made `checksums.txt`. An attacker who replaces the file can replace the list too. |
+| **Signature** (cosign on `checksums.txt`) | `checksums.txt` was signed by this repository's `release.yml` workflow for a tag, via GitHub's OIDC identity. Together with the checksum this ties the file to the official pipeline. | That the source code is free of bugs or malice. |
+| **Provenance** (`gh attestation verify FILE --repo mirastacklabs-ai/mirafleet`) | A statement, signed by the workflow, saying which commit and workflow built that exact file. | Same: it says where it came from, not that it is good. |
+
+**Keyless** signing means there is no long-lived private key to steal: the workflow asks Sigstore
+for a short-lived certificate tied to its identity. You verify by checking that identity:
+`cosign verify-blob --bundle checksums.txt.sigstore.json --certificate-identity-regexp
+'^https://github\.com/mirastacklabs-ai/mirafleet/\.github/workflows/release\.yml@refs/tags/v'
+--certificate-oidc-issuer https://token.actions.githubusercontent.com checksums.txt`. Images are
+verified the same way with `cosign verify` on both registries; the digests must match.
+
+`install.sh` always verifies the SHA-256 and refuses if the archive is not listed, on a mismatch,
+or if the machine has no SHA-256 tool. It verifies the signature when `cosign` is present and
+**requires** it with `--verify-signature`. It uses HTTPS only, extracts only the binary and runs
+never runs `sudo` (for a system-wide install run `sudo sh install.sh -b /usr/local/bin` yourself). `install.ps1` does the same on Windows and changes your PATH only
+with `-AddToPath`.
+
+**Quarantine.** mirafleet is not code-signed by Apple or Microsoft (no accounts, no fee, and
+checksums plus cosign give a stronger story for this audience). A zip downloaded in a **browser**
+carries a "from the internet" flag, so macOS or Windows blocks it. After you checked the checksum,
+clear it: macOS `xattr -d com.apple.quarantine mirafleet`; Windows `Unblock-File .\mirafleet.exe`.
+Homebrew, npm and the two scripts download without a browser and are not affected.
+
+### 10.12.6 Upgrade, back up, roll back
+
+**Order: central first, then runners, then operators** ([7.15](07-Protocols#715-protocol-levels-and-version-skew-m6)).
+Central accepts runners and operators one level behind, so everything keeps working while you
+walk through the fleet. For central:
+
+```bash
+sudo apt install ./mirafleet_0.7.0_linux_amd64.deb     # or dnf; Compose: change the image tag, docker compose up -d
+```
+
+The package `try-restart`s the running system units. When central starts with a database that is
+older than the binary, it makes an **online backup first**: `VACUUM INTO`
+`<data>/backups/mirafleet-schema<N>-<UTC time>.db` (directory 0700, file 0600), then migrates, then
+keeps the **3 newest** backups. Why before, not after? A migration that fails halfway or loses data
+cannot be undone from the damaged database. If the backup itself fails (disk full, wrong
+permissions) central **does not migrate and does not start**, with an error that says why; losing
+availability for a minute beats losing the database. A fresh database makes no backup. A database
+*newer* than the binary is refused (`database schema version N is newer than this binary
+supports ...: install a newer mirafleet, or restore a backup`), so an accidental downgrade cannot
+corrupt it.
+
+**Rollback**, if the new version misbehaves:
+
+1. Stop central.
+2. Reinstall the previous version.
+3. Move `mirafleet.db`, `mirafleet.db-wal` and `mirafleet.db-shm` aside (do not delete them yet).
+4. Copy the newest `backups/mirafleet-schema<N>-<time>.db` back as `mirafleet.db`.
+5. Start central.
+
+**Writes made after the upgrade are lost**: runners enrolled, tokens made, audit rows written.
+The backups hold stored credentials exactly as encrypted as the database, so a restore needs the
+same `MIRAFLEET_SECRETS_KEY` (back that key up apart from the data). The backups directory is
+inside the data directory, so it is not an off-machine backup; copy it somewhere else too.
+
+**Uninstall** keeps the data and the user (10.12.2). Operators: `brew uninstall mirafleet`, delete
+the install-script binary, `npm` needs nothing installed. Compose: see 10.12.4.
+
+### 10.12.7 Troubleshooting installs
+
+| What you see | Likely cause | Fix |
+|---|---|---|
+| `runner ... is protocol 4, central needs 5 or 6: upgrade mirafleet on that runner` | The runner is too old (once the skew wiring is in). | Upgrade that runner. |
+| `central is protocol 6, this runner is 7: upgrade central first` | Wrong upgrade order. | Upgrade central. |
+| Central will not start, error mentions the pre-migration backup | Disk full or `backups/` not writable. | Free space or fix the owner (`mirafleet`), start again. |
+| `database schema version N is newer than this binary supports` | Old binary on a new database. | Install the newer version, or restore a backup. |
+| `install.sh`: checksum mismatch / "not listed" | Corrupt or tampered download, or wrong version string. | Do not use the file; retry; check the version. |
+| Runner unit does not start after install | No `runner.yaml` yet (no `runner join`) or no `actions.yaml`. | Join, write the config, then start. |
+| macOS "cannot be opened because the developer cannot be verified" | Browser-downloaded zip, quarantined. | The `xattr` one-liner above. |
+| Windows "Windows protected your PC" | Same, for `.exe`. | `Unblock-File`, or use `install.ps1`. |
+
+<!-- verify: the exact protocol-refusal wording and the "refused" journal line come from L2 and are not built on m6-now -->
+
+## 10.13 Developer workspaces on a VM (M7): host mode and credentials
+
+This is the operator's manual for the M7 feature: a **host-mode runner** on a plain Linux VM, with
+**credentials** (an SSH deploy key, a GitLab token, a registry login) stored on central. The
+developer's Claude Code runs on a Mac; every tool call and every repository file lives on the VM;
+the secrets live on central and in the runner's memory, never in front of the agent. Design:
+[docs/M7.md](https://github.com/mirastacklabs-ai/mirafleet/blob/main/docs/M7.md). Terms: [glossary](Glossary).
+
+### 10.13.1 What you are setting up
+
+![Host mode: open, session directory, close, reattach, cleanup](diagrams/host-session.svg)
+
+*Caption: one session from open to cleanup; the directory outlives every step except the last.*
+(The numbered list for this picture is in [8.13](08-Code-Tour#813-developer-workspaces-m7-the-new-packages).)
+
+Facts to hold on to before you start:
+
+- **One runner is one operating-system user on one VM.** `mirafleet runner` runs as an ordinary
+  user (say `dev`), never root, and the agent's commands run as that same user. What the agent can
+  touch is exactly what `dev` can touch, like Claude Code on a laptop. The **VM is the boundary**:
+  use a VM that holds nothing you would mind the agent reading.
+- **More runners** means another VM or another user on the same VM (`qa`), enrolled separately and
+  isolated by ordinary Unix permissions (home directories 0700).
+- **A runner serves one operator at a time.** While `durga` has an open workspace on `vm1-dev`,
+  `kalyan`'s `workspace_open` there is refused (`runner busy, in use by durga`) and placement picks
+  another runner. Any registered operator may use any runner otherwise.
+- **Containers are not involved.** There is no containerd and no root. M3's container mode is
+  unchanged and still available on other fleets.
+- **Network control is the VM's firewall.** Host mode has no egress allow-list of its own.
+
+![Credential flow: assign, sync, use, rotate](diagrams/credential-flow.svg)
+
+*Caption: a credential's value moves once, from central to the runner's memory.*
+(Numbered list in [8.13](08-Code-Tour#813-developer-workspaces-m7-the-new-packages).)
+
+### 10.13.2 Step by step
+
+Names follow the running example: central `central.example.com:2222`, fleet `dev`, VM `vm1`, runner
+`vm1-dev`, runner user `dev`, admin aarvee (who runs central), raj (who owns the spare VM and enrols its runner), operators `durga` and `kalyan`. Steps marked **root** need root on that
+machine; the runner itself never does.
+
+**1. Central: create the secrets key (once).** Central encrypts credentials with a 32-byte key
+that it reads from the environment variable `MIRAFLEET_SECRETS_KEY`.
+
+```bash
+# on the central host, as root
+umask 077
+mirafleet central keygen > /etc/mirafleet/central.env     # one line: MIRAFLEET_SECRETS_KEY=...
+chmod 600 /etc/mirafleet/central.env
+```
+
+Load that file into central's environment (for a systemd unit: `EnvironmentFile=/etc/mirafleet/central.env`)
+and restart central. **Back the key up somewhere other than the central host.** If the key is lost,
+every stored credential is lost (central refuses to start without the right key once credentials
+exist, so a lost key never silently corrupts anything). The key is shown once, by `keygen`, on
+standard output; the warning goes to standard error so `>` does not capture it.
+<!-- verify: M6 changes /etc/mirafleet/central.env to 0600 root and ships the central unit with EnvironmentFile=; until then wire it into your own unit -->
+
+**2. Central: create a host-mode fleet and a join token.**
+
+```bash
+mirafleet central fleet create dev -mode workspace -executor host
+TOKEN=$(mirafleet central token create -fleet dev)
+```
+
+A host fleet takes no `-image`, `-cpus`, `-memory`, `-pids`, `-tmpfs` or `-disk`: the VM is the
+boundary and `workspace.yaml` rejects limits for the host executor. A guarded host fleet is
+allowed; guarding means only the typed fleet-name `confirm` ([chapter 5](05-Security#537-guarded-fleets-confirm-must-equal-the-fleet-name)).
+
+**3. The VM: one user, once (root).**
+
+```bash
+useradd -m dev && chmod 700 /home/dev        # the runner's own user
+loginctl enable-linger dev                   # so its user services start at boot and survive logout
+install -m 0755 mirafleet /usr/bin/mirafleet
+```
+
+Why `chmod 700`: a home directory that other users can list lets them read the runner's
+enrolment key and the session directories.
+
+**4. The VM: join as `dev`.** The token is read from stdin, never from the command line.
+
+```bash
+sudo -iu dev
+printf '%s\n' "$TOKEN" | mirafleet runner join central.example.com:2222 -name vm1-dev -token -
+```
+
+With no `-data`, a non-root runner keeps its key and config under `$XDG_CONFIG_HOME/mirafleet`
+(`~/.config/mirafleet`), created 0700. Root keeps the system default `/var/lib/mirafleet/runner`
+(and will refuse to run host mode anyway).
+
+**5. The VM: `workspace.yaml`.**
+
+```yaml
+# ~dev/.config/mirafleet/workspace.yaml
+executor: host
+concurrent: 8
+host:
+  root: /home/dev/work         # session directories live in <root>/sessions/<slug>
+  cleanup: {delete_after: 720h}
+  job_max: 12h
+  corporate_ca_file: /etc/ssl/corp/mirastack-root.pem   # only if your GitLab uses a private CA
+env_allow: [LANG, LC_ALL, TERM, CI, GOFLAGS, NODE_ENV]
+```
+
+**6. The VM: run the runner as a service.** Two supported ways; the user unit is the first choice
+because it needs no root after `enable-linger`.
+
+*A. systemd user unit* (as `dev`; the unit ships in `packaging/systemd/user/mirafleet-runner.service`):
+
+```bash
+mkdir -p ~/.config/systemd/user
+cp mirafleet-runner.service ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now mirafleet-runner
+```
+
+*B. system unit with `User=` (root; `packaging/systemd/mirafleet-runner@.service`):*
+
+```bash
+cp mirafleet-runner@.service /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now mirafleet-runner@dev       # %i = dev
+```
+
+Both run `mirafleet runner run -workspace <home>/.config/mirafleet/workspace.yaml` with
+`Restart=on-failure` and **`KillMode=process`**. That last line matters: with the default
+`KillMode=control-group`, stopping or restarting the runner would kill every background build the
+agent started. With `process`, systemd stops only the runner and the job supervisors survive; the
+restarted runner re-adopts them.
+
+**7. Central: approve the runner.**
+
+```bash
+mirafleet central runner approve dev/vm1-dev
+mirafleet central runner list
+```
+
+**8. Central: store and assign credentials** (section 10.13.4 for what to create in GitLab).
+
+```bash
+mirafleet central credential set gl-deploy -kind ssh-key -hosts gitlab.example.com \
+  -known-hosts ./gitlab.known_hosts < ./deploy_key
+mirafleet central credential set gl-token  -kind https-token -hosts gitlab.example.com \
+  -user oauth2 -auth basic -expires 2027-06-30 < ./token.txt
+mirafleet central credential assign gl-deploy -runner dev/vm1-dev
+mirafleet central credential assign gl-token  -fleet dev
+mirafleet central credential list
+```
+
+The secret is **always read from standard input**, never a flag (a flag would land in shell
+history and `ps`). `list` shows name, kind, hosts, a fingerprint, the expiry, the assignments and
+the delivery status per runner. It never shows a value. There is no command that does.
+
+**9. The developer's Mac.** The project's `.mirafleet.yaml`:
+
+```yaml
+fleet: dev
+remote: true          # the plugin steers Claude to the remote tools
+workdir: app          # optional: share one directory between sessions
+```
+
+`workdir` is a **name** (`^[a-z0-9][a-z0-9._-]{0,62}$`), never a path; central refuses it on a
+non-host fleet. It resolves to `<root>/work/app` (0700, symlinks refused), so two Claude sessions
+can work in the same checkout. Without it each session gets its own directory
+`<root>/sessions/<slug>`. Then in Claude Code the model runs `git clone git@gitlab.example.com:mirastack/app.git`
+with a **plain URL**: the credential is injected, so the model must never put a token in a URL.
+
+**10. A second runner.** For a second user on the same VM: `useradd -m qa && chmod 700 /home/qa`,
+then as `qa` repeat steps 4 to 6 (`runner join ... -name vm1-qa`, its own `workspace.yaml`,
+`mirafleet-runner@qa` or its own user unit) and step 7 and 8 on central. Central sees two runners
+and each is assigned credentials separately.
+
+### 10.13.3 `workspace.yaml` for host mode
+
+| Key | Meaning | Default |
+|---|---|---|
+| `executor` | `host` | (required) |
+| `concurrent` | most live workspaces on this runner | required, 1 to the maximum |
+| `host.root` | directory holding `sessions/<slug>` and `work/<name>` (0700). `~` is expanded. | `$XDG_DATA_HOME/mirafleet/work` |
+| `host.cleanup.delete_after` | delete session directories unused this long (daily sweep). `0` = never. | 720 h (30 days) |
+| `host.job_max` | longest a background shell may run; at most 24 h | 12 h |
+| `host.corporate_ca_file` | absolute path of a PEM bundle the broker trusts, in addition to the system roots, for upstream TLS to credential hosts | none |
+| `env_allow` | runner-environment names passed to commands, in addition to `HOME USER LOGNAME PATH LANG` | none |
+| `limits.max_file`, `limits.exec_max` | file size and one-exec cap | 64 MiB, default exec max |
+| `network` | `none`/`egress` as before (central's egress list is not enforced by host mode) | both |
+
+Refused with the host executor: `images`, `limits.cpus/memory/pids/tmpfs/disk`, and the
+`containerd` and `opensandbox` blocks. The file is read at runner start; restart the runner after
+an edit.
+<!-- verify: `network` is accepted but not enforced in host mode (M7.md: "use the VM's firewall"); confirm what `egress` does on a host fleet -->
+
+Where things live for the user `dev` (all 0700):
+
+| What | Path |
+|---|---|
+| runner key, `workspace.yaml` | `~/.config/mirafleet/` |
+| session records, per-session runtime dir (`agent.sock`, `ca.pem`, `ssh_config`, `out/`, `jobs/`, `cwd`) | `~/.local/state/mirafleet/` |
+| session directories | `<host.root>/sessions/<slug>`, shared `<host.root>/work/<name>` |
+| runner audit log, credential-use log (JSONL, no values) | the runner's data directory |
+
+`HOME` for the agent's commands is the user's real home, so tool caches (`~/.m2`,
+`~/.cache/go-build`) are shared across sessions, as on a laptop.
+<!-- verify: location of the runner-local audit and credential-use JSONL under XDG -->
+
+### 10.13.4 Creating the credentials in GitLab
+
+Give each credential the **least** power its job needs, because a credential's limits are the limits
+GitLab gives it; mirafleet adds no path or branch rules.
+
+- **SSH deploy key**: create a key pair (`ssh-keygen -t ed25519 -f deploy_key -N ''`), add the
+  *public* key to the project as a deploy key with write access, and give central the *private*
+  key. Pin the server: `ssh-keyscan -t ed25519 gitlab.example.com > gitlab.known_hosts` and check the
+  fingerprint against what your GitLab admin publishes; `-known-hosts` is what stops the agent
+  being talked into signing for a look-alike server. Prefer one deploy key per project.
+- **Project access token**: scope `write_repository` (and `read_repository` implied), role
+  Developer, short expiry. Use `-auth basic -user oauth2`, or `-auth header -header PRIVATE-TOKEN`
+  for API calls.
+- **Registry token**: a deploy token or access token with `read_registry`/`write_registry`; kind
+  `registry`, with the user name. The broker does the Docker-registry bearer exchange itself.
+- **`-host-binding off`** only for OpenSSH older than 8.9 on the VM; it removes the "sign only for a
+  pinned server" check, so use it for that credential only.
+
+### 10.13.5 Rotation, expiry and the key
+
+- **Replace a value**: run `credential set` again with the same name. The version goes up, central
+  pushes the new set to every assigned runner at once, and the next request uses it. No restart.
+- **Remove access**: `credential unassign` stops it working on that runner at once;
+  `credential delete` removes it everywhere.
+- **Expiry warnings** start 14 days ahead: status `expiring` in the GUI, the runner list, the
+  heartbeat and in tool results that name the credential. `expired` stops being useful on its own
+  schedule (GitLab will refuse it).
+- **Automatic GitLab rotation (opt in)**: `-rotate gitlab_self -rotate-project mirastack/app -expires
+  DATE` on an `https-token`. When fewer than 7 days remain, **central** calls GitLab's
+  `POST /projects/:id/access_tokens/self/rotate` (the token needs the `self_rotate` scope), stores
+  the new value in the same transaction as its audit row, and pushes it. That needs central to reach
+  GitLab over HTTPS. If central cannot, rotation is manual; a failed attempt is audited, shows as
+  `rotate_error` in the GUI, and the old token keeps working until it expires.
+  `mirafleet central credential rotate NAME` (or the GUI "Rotate now" button) does it on demand.
+- **Change the secrets key** (`central secrets rekey`): stop nothing; with the **old** key in the
+  environment, pipe the **new** key line on standard input.
+
+  ```bash
+  mirafleet central keygen > /tmp/newkey.env            # keep this file private
+  MIRAFLEET_SECRETS_KEY=<old key> mirafleet central secrets rekey < /tmp/newkey.env
+  # then put the new line in /etc/mirafleet/central.env, restart central, delete /tmp/newkey.env
+  ```
+
+  All credentials are re-encrypted in one transaction; a failure leaves the old key valid. Back up
+  the new key first.
+  <!-- verify: whether central must be stopped during rekey; the CLI opens the DB directly (-data) -->
+- **Central cannot start** ("wrong key" or "key not set"): the environment variable is missing or
+  does not match the stored key check. Fix the file; do not delete credentials to get past it.
+
+### 10.13.6 The corporate CA
+
+If your GitLab certificate is signed by a private CA, three places need to know it:
+
+1. **The VM's system trust store** (`update-ca-certificates` on Debian/Ubuntu). The broker builds the
+   bundle that tools use from the VM's bundle plus the session CA, so a CA the VM trusts is trusted
+   by `git`, `curl`, `pip` and `node` without more work.
+2. **`host.corporate_ca_file`** in `workspace.yaml`: the broker's own upstream connection to
+   GitLab is verified against the system roots *plus* this file.
+3. **Central** (only for automatic rotation): `MIRAFLEET_CORPORATE_CA_FILE=/etc/mirafleet/corp-ca.pem`
+   in central's environment.
+
+Java does not read the system bundle: build a truststore with `keytool` once (the plugin's skill
+carries the recipe) and use `JAVA_TOOL_OPTIONS`.
+
+### 10.13.7 Cleanup and disk
+
+`workspace_close` and the idle reaper **never delete files**. Directories are deleted by:
+
+- the daily sweep, after `delete_after` (default 30 days) unused. Tool results warn 3 days before;
+- `mirafleet runner host prune [-older-than D] [-yes] [-root host.root]` as the runner user. Without
+  `-yes` it only lists what it would delete. Directories in use are skipped; shared `work/<name>`
+  directories are never touched;
+- `workspace_close {delete: true}` (the owner), or on central `mirafleet central workspace kill ID
+  -delete` (admin).
+
+One practical consequence: if `kalyan` uses the runner after `durga`, `durga`'s directories are still
+there and readable by the same Unix user. Prune between operators if that matters to you.
+<!-- verify: the API method workspace.kill has `delete`, but the CLI `central workspace kill` has no -delete flag yet; check admin_workspace.go before release -->
+<!-- verify: `central fleet create -mode workspace -executor host` with no image flag (step 2); try it once on a real build -->
+<!-- verify: the `runner.replaced` audit row and the GUI flag (10.13.8) are decided in M7.md 3.2; confirm the action name when S11 lands -->
+
+
+### 10.13.8 Day-2
+
+- **Restart the runner** (`systemctl --user restart mirafleet-runner`): foreground commands in
+  flight end; background jobs and open sessions are re-adopted from their records. If a job's
+  process is gone (VM reboot), it is reported `lost`.
+- **See what the runner holds**: the GUI **Credentials** page (`/credentials`) and the runner
+  detail page show names, kinds, hosts and per-runner delivery status. Values are write-only: no
+  page, API or CLI shows one, and the GUI has no file upload (use the CLI to load from a file).
+- **Audit**: `central audit` shows `credential.*` admin rows (without values), workspace rows, and
+  aggregated `credential.use` rows with source `runner` (per session, credential, host and status
+  in 60-second windows). `events.dropped` means a runner produced more than central accepts.
+- **A replaced connection**: if a second process connects as the same runner, central writes a
+  `runner.replaced` audit row and the GUI flags the runner. See "known gap" below.
+- **Back up** the central data directory *and* the key, separately.
+
+### 10.13.9 Troubleshooting
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| Runner exits at start: "refusing to run as root" or "capabilities" | started as root or with ambient capabilities | run as the ordinary user (`User=` or a user unit); no `AmbientCapabilities=` |
+| Runner exits: state dir not private | `~/.local/state/mirafleet` or `$HOME` is group/world-writable | `chmod 700` the directory; fix the home permissions |
+| `workspace_open`: `runner busy, in use by durga` | another operator has live workspaces there | wait for them to close or be reaped, or use another runner; an admin can `workspace kill` |
+| `workspace_open`: no runner holds credential `gl-token` | not assigned to a runner of that fleet, or the runner has not synced yet | `credential assign`; check delivery status in `credential list`; the runner must be online |
+| `workspace_open` with `credentials` on a container fleet | credentials exist only on host fleets | use a host-mode fleet |
+| Background job stops when the runner restarts | unit has the default `KillMode` | `KillMode=process` in the unit (shipped units have it) |
+| Runner does not start after reboot (user unit) | linger is off | `loginctl enable-linger dev` (as root) |
+| `git clone` over SSH: `Host key verification failed` | server key not in the credential's `known_hosts` | re-run `credential set` with the right `-known-hosts` |
+| `git clone` over SSH: `sign_and_send_pubkey: signing failed` | host binding on with OpenSSH < 8.9, or the key is not the project's deploy key | update OpenSSH, or `-host-binding off` for that credential |
+| `git clone` over HTTPS: certificate error | private CA not trusted | section 10.13.6 |
+| `git` asks for a username/password | the host is not in the credential's `-hosts`, or it is on another port | `-hosts gitlab.example.com:8443` style; hosts must match exactly |
+| 401 from a registry | wrong user, or no `registry` credential for that host | create a `registry` kind credential |
+| Central: `wrong key` at start | `MIRAFLEET_SECRETS_KEY` unset or different | restore the key from the backup |
+| `credential set` says value too large | secret over the maximum value size | keys and tokens are small; check you piped the right file |
+| Tool result: `output was cut ... read_output` | the command printed more than the inline budget | page it with `read_output {ref}` (this is the design, not an error) |
+| `bash` timed out | foreground limit (default 120 s, max 600 s) | use `run_in_background` and poll with `bash_output` |
+| `grep` finds nothing in ignored files | `.gitignore` is honoured | search the file directly or use `bash` with `grep -r` |
+
+### 10.13.10 The known gap, in plain words
+
+The runner has its own enrolment key on disk (it must, to reconnect). The agent runs as the same
+user, so a determined, prompt-injected agent *could* read that key, connect to central pretending to
+be this runner and ask for the credentials assigned to it. The accepted OSS answer is: do not
+assign more than the runner needs, scope every token in GitLab, use a dedicated VM, and watch for
+`runner.replaced`. Everything else in the design (memory-only secrets, non-dumpable runner, agent
+and broker) closes the other doors. Root on the VM sees everything. The enterprise answer
+(separate users or hardware-held keys) is out of scope.
+
+### 10.13.11 Checklist before real use
+
+- [ ] A dedicated VM; firewall limits outbound traffic to what the project needs.
+- [ ] Runner user is not root, home is 0700, linger is on, unit has `KillMode=process`.
+- [ ] `/etc/mirafleet/central.env` is 0600 and the key is backed up elsewhere.
+- [ ] Every credential is scoped in GitLab to one project with the least rights, has an expiry, and
+      is assigned to the runners that need it (not the whole fleet by habit).
+- [ ] `known_hosts` pinned for every SSH key; host binding left on.
+- [ ] `delete_after` is what you want; someone owns `runner host prune`.
+- [ ] You tried a tool-call leak check: in a session, `env`, `ls ~/.ssh`, `ssh-add -L`,
+      `cat /proc/$(pgrep -f 'runner run')/environ` show no secret.
+
+### Check your understanding (M7)
+
+1. Why `KillMode=process` in the runner unit?
+2. durga has a workspace on `vm1-dev`; what happens when kalyan opens one there?
+3. You lost `central.env`. What is lost, and what does central do at start?
+
+<details>
+<summary>Answers</summary>
+
+1. Otherwise systemd kills background jobs when the runner restarts.
+2. It is refused with `runner busy, in use by durga` and placement tries other runners.
+3. Every stored credential is unreadable; central refuses to start rather than run without the right key. Restore the key from the backup.
+
+</details>
+
 ## Check your understanding
 
-1. Dana runs `mirafleet central fleet list` from her laptop and gets
-   `command not found` or a socket error. Why can she not administer central from her laptop,
+1. aarvee runs `mirafleet central fleet list` from their laptop and gets
+   `command not found` or a socket error. Why can aarvee not administer central from their laptop,
    and what is the right way?
-2. You edit `/etc/mirafleet/actions.yaml` on `build-1` and add an action. alice still gets
+2. You edit `/etc/mirafleet/actions.yaml` on `build-1` and add an action. durga still gets
    `refused: unknown action`. What did you forget?
 3. A join fails with `unauthenticated: join refused`. Name three possible causes, and say why
    the message does not tell you which one it is.
-4. `central operator code` shows `valid for: 7s`. alice pastes it, but her `mcp login` takes
-   10 seconds to start. Will it work? Does bob need his own code?
+4. `central operator code` shows `valid for: 7s`. durga pastes it, but their `mcp login` takes
+   10 seconds to start. Will it work? Does kalyan need their own code?
 5. Why is a pattern like `.*` on a path parameter dangerous even though there is no shell?
 6. A workspace runner refuses to start with `userns: required is not supported on this host`. Is
    setting `userns: off` the fix? What do you give up, and what are the alternatives?
-7. alice's `workspace.open` returns `unavailable: the runner holding this session's workspace is
+7. durga's `workspace.open` returns `unavailable: the runner holding this session's workspace is
    offline`. Why does central not simply create a fresh workspace on another runner, and what
-   can Dana do if the runner is gone for good?
+   can aarvee do if the runner is gone for good?
 8. You revoke runner `build-1`. Its three workspaces show `lost`, and `docker ps`-style tools
    still show containers on the host. Why, and what do you run?
-9. A fleet allows image `golang@sha256:*` but alice gets `refused by runner: image not allowed
+9. A fleet allows image `golang@sha256:*` but durga gets `refused by runner: image not allowed
    on this runner`. Where do you look?
 10. Claude Code starts, but `/mcp` shows `plugin:mirafleet:mirafleet` failed. What do you check
     first, and why can the same laptop work from a terminal and fail from a desktop launcher?
-11. alice's agent reports "central's host key does not match the pinned key". Dana rebuilt central
+11. durga's agent reports "central's host key does not match the pinned key". aarvee rebuilt central
     yesterday. What do you do, and why is a plain retry the wrong move?
 12. A stray line that is not JSON reaches `mirafleet mcp` on stdin and the server exits with code 1.
     Why does it exit instead of skipping the line, and who restarts it?
-13. The new admin GUI is on `0.0.0.0:8443` and Dana wants it reachable only from her own laptop.
+13. The new admin GUI is on `0.0.0.0:8443` and aarvee wants it reachable only from one laptop.
     Give two ways, and say why you would still check the certificate fingerprint on the first visit.
-14. Dana opens the GUI as `https://central.example.com:8443/` and gets `421 Unknown host name`,
+14. aarvee opens the GUI as `https://central.example.com:8443/` and gets `421 Unknown host name`,
     while `https://192.0.2.10:8443/` (central's own address) works. What is wrong and why does
     central care?
-15. Dana forgot the GUI password. What does she run, where, and what happens to her open browser
+15. aarvee forgot the GUI password. What does aarvee run, where, and what happens to the open browser
     sessions and to the audit history?
+16. aarvee upgrades central and the new version cannot start: the log says the pre-migration backup
+    failed. Does the old database survive? What does aarvee check?
+17. After an upgrade, aarvee rolls back with the newest backup. Name two things that are lost or
+    needed, and one thing to back up apart from the data directory.
+18. raj upgrades `db-1` to a newer release before central. What happens, and what is the right
+    order?
+19. A checksum matches, yet a careful engineer still runs the cosign check. What does the signature
+    add that the checksum cannot?
 
 <details>
 <summary>Answers</summary>
 
 1. Administration is only possible through the local admin socket on the central host, by the
    same Unix user that runs central; laptops are operators and can only call the four operator
-   methods. Dana must log in to the central host (for example over her normal SSH access) and
+   methods. aarvee must log in to the central host (for example over their normal SSH access) and
    run the command as central's user.
 2. Restart the runner. `actions.yaml` is read once at start (`runner run`). Also check that the
    action is in the file of *that* runner: each runner has its own allowlist.
@@ -1833,7 +2384,7 @@ leave it out the hints say `CENTRAL:2222` and you replace it by hand.
    central. The message is identical on purpose so that someone probing with guessed tokens cannot
    learn which ids exist or how close a guess was. The real reason is in central's log.
 4. No: get a fresh code. The code is checked against the **current** 60 s window at the moment
-   central receives the request, so by then it has expired. bob does not need his own: any
+   central receives the request, so by then it has expired. kalyan does not need their own: any
    number of operators can use one code in its window.
 5. There is no shell, but the program still interprets the value. With `.*` a caller can pass any
    path (`/etc/shadow`, `../..`) or, if the program takes options, a value that changes its
@@ -1845,8 +2396,8 @@ leave it out the hints say `CENTRAL:2222` and you replace it by hand.
    consciously. Better: a newer kernel and containerd 2.x, or a different host. The runner never
    falls back by itself.
 7. The files live on the offline runner; a fresh workspace elsewhere would silently lose them and
-   the agent would not know. Dana can `central workspace kill ID` (the row goes `closing`, then
-   `closed` or `lost`), after which alice can open a new workspace, or bring the runner back.
+   the agent would not know. aarvee can `central workspace kill ID` (the row goes `closing`, then
+   `closed` or `lost`), after which durga can open a new workspace, or bring the runner back.
 8. A revoked runner never reconnects, so central cannot ask it to destroy anything and marks the
    rows `lost`. On that host, as root: `mirafleet runner workspace prune -all -yes -data DIR
    -workspace FILE` (it talks to containerd directly).
@@ -1866,16 +2417,28 @@ leave it out the hints say `CENTRAL:2222` and you replace it by hand.
     protocol and leave a half-working server behind. The harness that started the server
     restarts it.
 13. Bind to loopback with `-gui-listen 127.0.0.1:8443` and reach it with `ssh -L
-    8443:127.0.0.1:8443 dana@central.example.com`; or turn it off with `-gui-listen off`; or leave
+    8443:127.0.0.1:8443 aarvee@central.example.com`; or turn it off with `-gui-listen off`; or leave
     the bind and add a firewall rule for port 8443. The self-signed certificate gives the browser
-    nothing to check on the first visit, so only the fingerprint in central's log shows that Dana
+    nothing to check on the first visit, so only the fingerprint in central's log shows that aarvee
     is talking to central and not to something on the network that answered first.
 14. The name is not on the Host allowlist; IP addresses of the machine are, names are only
     accepted when listed. Restart central with `-gui-host central.example.com`. Central cares
     because of DNS rebinding: a web page can make a browser send requests to central's address
     under the attacker's own host name, and refusing every unknown name stops that.
 15. On the central host, as central's user, `mirafleet central gui reset-admin`. It prints a new
-    setup token (valid 24 h). Every GUI session ends at once, the setup page reopens, and Dana
+    setup token (valid 24 h). Every GUI session ends at once, the setup page reopens, and aarvee
     chooses a username and password again. The audit history stays, with a `gui.reset_admin` row.
+16. Yes: the backup runs before any schema change and a failed backup means no migration, so the
+    database is untouched. aarvee checks free disk space and that `backups/` inside the data
+    directory is owned by `mirafleet` and writable, then restarts central.
+17. Writes since the upgrade are lost (new runners, tokens, audit rows), and the restore needs the
+    same `MIRAFLEET_SECRETS_KEY` because backups hold credentials as encrypted as the database. The
+    key is what to back up apart from the data (and copy `backups/` off the machine too).
+18. Central (still at the old level) sees a runner one level *ahead* and refuses it with "central
+    is protocol N, this runner is N+1: upgrade central first"; `db-1` stays offline until central
+    is upgraded. Order: central, then runners, then operators.
+19. A checksum only says the file matches a list; whoever can replace the file can replace the list.
+    The signature ties `checksums.txt` to this repository's release workflow identity, so the list
+    itself can be trusted.
 
 </details>
