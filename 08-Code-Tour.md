@@ -1,4 +1,4 @@
-> Generated from `docs/` at 3eb3c11. Edit the source in the repository, not this page.
+> Generated from `docs/` at cded12f. Edit the source in the repository, not this page.
 
 # 8. Code tour
 

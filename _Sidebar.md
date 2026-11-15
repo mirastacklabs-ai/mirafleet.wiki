@@ -16,4 +16,4 @@
 - [11. Contributing](11-Contributing)
 - [12. Why mirafleet? A comparison with the alternatives](12-Why-Mirafleet)
 
-_Generated from `docs/` at 3eb3c11; edit there._
+_Generated from `docs/` at cded12f; edit there._
