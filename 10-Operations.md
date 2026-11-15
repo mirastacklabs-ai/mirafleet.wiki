@@ -1,4 +1,4 @@
-> Generated from `docs/` at 824ce81. Edit the source in the repository, not this page.
+> Generated from `docs/` at 3eb3c11. Edit the source in the repository, not this page.
 
 # 10. Operations
 
@@ -189,10 +189,14 @@ fleet. Send it over a channel you trust.
 
 ### Step 5: join the runner
 
-On `build-1`, as the user that will run the runner (needs write access to its data directory):
+On `build-1`, as the user that will run the runner (needs write access to its data directory).
+The default data directory depends on who you are: **root: `/var/lib/mirafleet/runner`; other
+users: `$XDG_CONFIG_HOME/mirafleet`**. The packaged `mirafleet-runner.service` runs as the
+`mirafleet` user with `-data /var/lib/mirafleet/runner`, so when you join as that user you must
+pass the same `-data`:
 
 ```console
-$ echo "$JOIN_TOKEN" | mirafleet runner join central.example.com:2222 -name build-1 -token -
+$ echo "$JOIN_TOKEN" | sudo -u mirafleet mirafleet runner join central.example.com:2222 -name build-1 -data /var/lib/mirafleet/runner -token -
 joined fleet "dev" as runner "build-1": status pending
 an admin must approve this runner on central before it can run actions
 next: start it with `mirafleet runner run -data /var/lib/mirafleet/runner` (under systemd; the unit ships with the M6 packages)
@@ -452,7 +456,7 @@ Durations are whole seconds or more (`90s`, `2m`, `24h`). Sizes use `MiB`, `GiB`
 
 | Command | Flags | What it does |
 |---|---|---|
-| `runner join ADDR` | `-name NAME` (required), `-data DIR` (default `/var/lib/mirafleet/runner`), `-token -` (required, reads stdin) | Enrol with central. `ADDR` is `host:port`, and comes first (flags may follow). Writes key, `known_hosts`, `runner.yaml`. |
+| `runner join ADDR` | `-name NAME` (required), `-data DIR` (default: root `/var/lib/mirafleet/runner`; other users `$XDG_CONFIG_HOME/mirafleet`; the packaged service user must pass `-data /var/lib/mirafleet/runner`), `-token -` (required, reads stdin) | Enrol with central. `ADDR` is `host:port`, and comes first (flags may follow). Writes key, `known_hosts`, `runner.yaml`. |
 | `runner run` | `-data DIR` (same default), `-actions FILE` (default `/etc/mirafleet/actions.yaml`) **or** `-workspace FILE` (typically `/etc/mirafleet/workspace.yaml`) | Connect and serve until SIGINT/SIGTERM. **Exactly one mode**: giving both is refused, and workspace mode never falls back to actions. Starting workspace mode loads and checks `workspace.yaml` and the executor first; any failure stops the runner with a message. |
 | `runner tls-init` | `-dir DIR` (required; new or empty; created 0700), `-days N` (default 365, 1 to 3650) | Mint the per-node PKI for the OpenSandbox option: a CA (its private key is discarded after signing), the TLS front's server certificate (SAN `127.0.0.1`, `::1`, `localhost`) and the runner's client certificate; ECDSA P-256, all files 0600. Prints the paths, the expiry and the lines for `workspace.yaml` (`ca_file`, `pin_sha256`, `client_cert`, `client_key`). Never overwrites; refuses a symlink. |
 | `runner tls-front` | `-dir DIR` (required: the `tls-init` directory), `-listen ADDR` (default `127.0.0.1:8443`, loopback only), `-upstream ADDR` (default `127.0.0.1:8080`, loopback, plain HTTP) | Run the small TLS 1.3 + mTLS reverse proxy that sits in front of OpenSandbox. Runs until SIGINT/SIGTERM. |
@@ -1175,7 +1179,7 @@ env_allow: [LANG, CI, GOFLAGS]
 containerd: {namespace: mirafleet, root: /var/lib/mirafleet/ws}
 EOF
 chmod 0644 /etc/mirafleet/workspace.yaml
-printf '%s\n' "$TOKEN" | mirafleet runner join central.example.com:2222 -name build-1 -token -
+printf '%s\n' "$TOKEN" | mirafleet runner join central.example.com:2222 -name build-1 -data /var/lib/mirafleet/runner -token -
 mirafleet runner run -workspace /etc/mirafleet/workspace.yaml
 ```
 
@@ -1859,8 +1863,6 @@ stops when `dev` logs out), then as `dev` joins the runner and enables the **use
 The alternative is the system unit `mirafleet-runner@dev`. See
 [QUICKSTART section 4](Quickstart#4-remote-development-on-a-vm-host-mode).
 
-<!-- verify: host-mode units (/usr/lib/systemd/user/mirafleet-runner.service, mirafleet-runner@.service), workspace-host.yaml and `central keygen` / MIRAFLEET_SECRETS_KEY are M7 files, absent on m6-now; confirm names and QUICKSTART anchor after L3 -->
-
 ### 10.12.3 Firewalling and the GUI
 
 Port 2222 must be reachable by runners and operators. The Admin GUI listens on **all interfaces**
@@ -1925,7 +1927,10 @@ walk through the fleet. For central:
 sudo apt install ./mirafleet_0.7.0_linux_amd64.deb     # or dnf; Compose: change the image tag, docker compose up -d
 ```
 
-The package `try-restart`s the running system units. When central starts with a database that is
+The package `try-restart`s the running system units (`mirafleet-central`, `mirafleet-runner`,
+`mirafleet-runner-workspace` and every `mirafleet-runner@*` instance). It cannot reach a user's own
+units: after an upgrade, each user who runs the runner as a user unit restarts it with
+`systemctl --user restart mirafleet-runner`. When central starts with a database that is
 older than the binary, it makes an **online backup first**: `VACUUM INTO`
 `<data>/backups/mirafleet-schema<N>-<UTC time>.db` (directory 0700, file 0600), then migrates, then
 keeps the **3 newest** backups. Why before, not after? A migration that fails halfway or loses data
@@ -1956,16 +1961,15 @@ the install-script binary, `npm` needs nothing installed. Compose: see 10.12.4.
 
 | What you see | Likely cause | Fix |
 |---|---|---|
-| `runner ... is protocol 4, central needs 5 or 6: upgrade mirafleet on that runner` | The runner is too old (once the skew wiring is in). | Upgrade that runner. |
-| `central is protocol 6, this runner is 7: upgrade central first` | Wrong upgrade order. | Upgrade central. |
+| "runner db-1 is protocol 4, central needs 5 or 6: upgrade mirafleet on that runner" (runner journal: `central refused this runner: ...`; audit action `runner.refused_version`) | The runner is too old. It retries only every ~60 s. | Upgrade that runner. |
+| "central is protocol 6, runner db-1 is 7: upgrade central first" | Wrong upgrade order. | Upgrade central. |
+| The same texts with `orchestrator` instead of `runner`, as a tool error or from `mcp login` | The orchestrator is too old or too new. | Upgrade it (or central first). |
 | Central will not start, error mentions the pre-migration backup | Disk full or `backups/` not writable. | Free space or fix the owner (`mirafleet`), start again. |
 | `database schema version N is newer than this binary supports` | Old binary on a new database. | Install the newer version, or restore a backup. |
 | `install.sh`: checksum mismatch / "not listed" | Corrupt or tampered download, or wrong version string. | Do not use the file; retry; check the version. |
 | Runner unit does not start after install | No `runner.yaml` yet (no `runner join`) or no `actions.yaml`. | Join, write the config, then start. |
 | macOS "cannot be opened because the developer cannot be verified" | Browser-downloaded zip, quarantined. | The `xattr` one-liner above. |
 | Windows "Windows protected your PC" | Same, for `.exe`. | `Unblock-File`, or use `install.ps1`. |
-
-<!-- verify: the exact protocol-refusal wording and the "refused" journal line come from L2 and are not built on m6-now -->
 
 ## 10.13 Developer workspaces on a VM (M7): host mode and credentials
 
@@ -1991,7 +1995,7 @@ Facts to hold on to before you start:
 - **More runners** means another VM or another user on the same VM (`qa`), enrolled separately and
   isolated by ordinary Unix permissions (home directories 0700).
 - **A runner serves one operator at a time.** While `durga` has an open workspace on `vm1-dev`,
-  `kalyan`'s `workspace_open` there is refused (`runner busy, in use by durga`) and placement picks
+  `kalyan`'s `workspace_open` there is refused (`conflict: busy: runner NAME is in use by durga`) and placement picks
   another runner. Any registered operator may use any runner otherwise.
 - **Containers are not involved.** There is no containerd and no root. M3's container mode is
   unchanged and still available on other fleets.
@@ -2012,18 +2016,20 @@ machine; the runner itself never does.
 that it reads from the environment variable `MIRAFLEET_SECRETS_KEY`.
 
 ```bash
-# on the central host, as root
-umask 077
-mirafleet central keygen > /etc/mirafleet/central.env     # one line: MIRAFLEET_SECRETS_KEY=...
-chmod 600 /etc/mirafleet/central.env
+# on the central host, as root: append the line to the packaged env file (do not overwrite it)
+mirafleet central keygen >> /etc/mirafleet/central.env    # one line: MIRAFLEET_SECRETS_KEY=...
+ls -l /etc/mirafleet/central.env                          # must stay -rw------- root root
 ```
 
-Load that file into central's environment (for a systemd unit: `EnvironmentFile=/etc/mirafleet/central.env`)
-and restart central. **Back the key up somewhere other than the central host.** If the key is lost,
+The package ships that file as `0600` root with a commented `#MIRAFLEET_SECRETS_KEY=` placeholder,
+and `mirafleet-central.service` loads it with `EnvironmentFile=/etc/mirafleet/central.env`. Restart
+central. (With Compose, write the line to the untracked, gitignored
+`deploy/compose/central/central.env.local`, created with `umask 077` or followed by
+`chmod 600`; the tracked `central.env` there is only a template. With a plain container, pass it
+with `--env-file`.) **Back the key up somewhere other than the central host.** If the key is lost,
 every stored credential is lost (central refuses to start without the right key once credentials
 exist, so a lost key never silently corrupts anything). The key is shown once, by `keygen`, on
-standard output; the warning goes to standard error so `>` does not capture it.
-<!-- verify: M6 changes /etc/mirafleet/central.env to 0600 root and ships the central unit with EnvironmentFile=; until then wire it into your own unit -->
+standard output; the warning goes to standard error so `>>` does not capture it.
 
 **2. Central: create a host-mode fleet and a join token.**
 
@@ -2156,8 +2162,9 @@ and each is assigned credentials separately.
 
 Refused with the host executor: `images`, `limits.cpus/memory/pids/tmpfs/disk`, and the
 `containerd` and `opensandbox` blocks. The file is read at runner start; restart the runner after
-an edit.
-<!-- verify: `network` is accepted but not enforced in host mode (M7.md: "use the VM's firewall"); confirm what `egress` does on a host fleet -->
+an edit. Central takes no egress rules for a host fleet either (`fleet create -executor host` with
+`-egress`, `-image`, `-images` or a resource limit is refused); `network` is accepted and stored but
+nothing in host mode enforces it, so use the VM's firewall.
 
 Where things live for the user `dev` (all 0700):
 
@@ -2166,12 +2173,10 @@ Where things live for the user `dev` (all 0700):
 | runner key, `workspace.yaml` | `~/.config/mirafleet/` |
 | session records, per-session runtime dir (`agent.sock`, `ca.pem`, `ssh_config`, `out/`, `jobs/`, `cwd`) | `~/.local/state/mirafleet/` |
 | session directories | `<host.root>/sessions/<slug>`, shared `<host.root>/work/<name>` |
-| runner audit log, credential-use log (JSONL, no values) | the runner's data directory |
+| runner audit log, including `credential.use` rows (JSONL, no values) | `audit.jsonl` in the runner's `-data` directory |
 
 `HOME` for the agent's commands is the user's real home, so tool caches (`~/.m2`,
 `~/.cache/go-build`) are shared across sessions, as on a laptop.
-<!-- verify: location of the runner-local audit and credential-use JSONL under XDG -->
-
 ### 10.13.4 Creating the credentials in GitLab
 
 Give each credential the **least** power its job needs, because a credential's limits are the limits
@@ -2216,8 +2221,8 @@ GitLab gives it; mirafleet adds no path or branch rules.
   ```
 
   All credentials are re-encrypted in one transaction; a failure leaves the old key valid. Back up
-  the new key first.
-  <!-- verify: whether central must be stopped during rekey; the CLI opens the DB directly (-data) -->
+  the new key first. Rekey is offline: it takes the data-directory lock, so it fails while central
+  is running. Stop central first, rekey, then start it with the new key.
 - **Central cannot start** ("wrong key" or "key not set"): the environment variable is missing or
   does not match the stored key check. Fix the file; do not delete credentials to get past it.
 
@@ -2249,9 +2254,6 @@ carries the recipe) and use `JAVA_TOOL_OPTIONS`.
 
 One practical consequence: if `kalyan` uses the runner after `durga`, `durga`'s directories are still
 there and readable by the same Unix user. Prune between operators if that matters to you.
-<!-- verify: the API method workspace.kill has `delete`, but the CLI `central workspace kill` has no -delete flag yet; check admin_workspace.go before release -->
-<!-- verify: `central fleet create -mode workspace -executor host` with no image flag (step 2); try it once on a real build -->
-<!-- verify: the `runner.replaced` audit row and the GUI flag (10.13.8) are decided in M7.md 3.2; confirm the action name when S11 lands -->
 
 
 ### 10.13.8 Day-2
@@ -2266,7 +2268,7 @@ there and readable by the same Unix user. Prune between operators if that matter
   aggregated `credential.use` rows with source `runner` (per session, credential, host and status
   in 60-second windows). `events.dropped` means a runner produced more than central accepts.
 - **A replaced connection**: if a second process connects as the same runner, central writes a
-  `runner.replaced` audit row and the GUI flags the runner. See "known gap" below.
+  `runner.replaced` audit row (shown on the GUI audit page; filter by action). See "known gap" below.
 - **Back up** the central data directory *and* the key, separately.
 
 ### 10.13.9 Troubleshooting
@@ -2275,7 +2277,7 @@ there and readable by the same Unix user. Prune between operators if that matter
 |---|---|---|
 | Runner exits at start: "refusing to run as root" or "capabilities" | started as root or with ambient capabilities | run as the ordinary user (`User=` or a user unit); no `AmbientCapabilities=` |
 | Runner exits: state dir not private | `~/.local/state/mirafleet` or `$HOME` is group/world-writable | `chmod 700` the directory; fix the home permissions |
-| `workspace_open`: `runner busy, in use by durga` | another operator has live workspaces there | wait for them to close or be reaped, or use another runner; an admin can `workspace kill` |
+| `workspace_open`: `conflict: busy: runner NAME is in use by durga` | another operator has live workspaces there | wait for them to close or be reaped, or use another runner; an admin can `workspace kill` |
 | `workspace_open`: no runner holds credential `gl-token` | not assigned to a runner of that fleet, or the runner has not synced yet | `credential assign`; check delivery status in `credential list`; the runner must be online |
 | `workspace_open` with `credentials` on a container fleet | credentials exist only on host fleets | use a host-mode fleet |
 | Background job stops when the runner restarts | unit has the default `KillMode` | `KillMode=process` in the unit (shipped units have it) |
@@ -2323,7 +2325,7 @@ and broker) closes the other doors. Root on the VM sees everything. The enterpri
 <summary>Answers</summary>
 
 1. Otherwise systemd kills background jobs when the runner restarts.
-2. It is refused with `runner busy, in use by durga` and placement tries other runners.
+2. It is refused with `conflict: busy: runner NAME is in use by durga` and placement tries other runners.
 3. Every stored credential is unreadable; central refuses to start rather than run without the right key. Restore the key from the backup.
 
 </details>
@@ -2435,7 +2437,7 @@ and broker) closes the other doors. Root on the VM sees everything. The enterpri
     same `MIRAFLEET_SECRETS_KEY` because backups hold credentials as encrypted as the database. The
     key is what to back up apart from the data (and copy `backups/` off the machine too).
 18. Central (still at the old level) sees a runner one level *ahead* and refuses it with "central
-    is protocol N, this runner is N+1: upgrade central first"; `db-1` stays offline until central
+    is protocol N, runner `db-1` is N+1: upgrade central first"; `db-1` stays offline until central
     is upgraded. Order: central, then runners, then operators.
 19. A checksum only says the file matches a list; whoever can replace the file can replace the list.
     The signature ties `checksums.txt` to this repository's release workflow identity, so the list

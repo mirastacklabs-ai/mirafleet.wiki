@@ -1,4 +1,4 @@
-> Generated from `docs/` at 824ce81. Edit the source in the repository, not this page.
+> Generated from `docs/` at 3eb3c11. Edit the source in the repository, not this page.
 
 # 3. Architecture
 
@@ -91,7 +91,7 @@ role:
 |---|---|---|---|
 | `mirafleet central init`, `central run` | **Central**: the server in the middle | one Linux host | its data directory (default `/var/lib/mirafleet/central`) |
 | `mirafleet central fleet ...`, `token ...`, `runner ...`, `operator ...`, `exec`, `audit` | **Admin CLI**: talks to the *running* central over a local socket | the central host | a running central |
-| `mirafleet runner join`, `runner run` | **Runner**: sits on a fleet server | each Linux server in a fleet | its data directory (default `/var/lib/mirafleet/runner`) and either an `actions.yaml` or (workspace mode) a `workspace.yaml` |
+| `mirafleet runner join`, `runner run` | **Runner**: sits on a fleet server | each Linux server in a fleet | its data directory (default: root `/var/lib/mirafleet/runner`, other users `$XDG_CONFIG_HOME/mirafleet`; the packaged service user passes `-data /var/lib/mirafleet/runner`) and either an `actions.yaml` or (workspace mode) a `workspace.yaml` |
 | `mirafleet runner tls-init`, `tls-front`, `workspace list`, `workspace prune` | **Runner helpers** for workspace mode | the workspace runner's host | the runner's `workspace.yaml` (list, prune) or a new directory (tls-init) |
 | `mirafleet mcp` (or `mcp serve`), `mcp login`, `mcp context`, `mcp api`, `mcp hook` | **Orchestrator**: what an operator's machine runs | laptop (Linux, macOS, Windows) | a config directory with the operator key |
 
@@ -262,7 +262,7 @@ channels through a **`workspace.Executor`**, the Go interface in `internal/works
 
 | Executor | Package | What it does | Default? |
 |---|---|---|---|
-| `containerd` | `internal/workspace/ctrd` (Linux only) | Runs the container itself through the containerd Go client; builds the OCI spec; reads and writes files with `os.Root`; runs the egress proxy. | yes |
+| `containerd` | `internal/workspace/ctrd` (Linux only) | Runs the container itself through the containerd Go client; builds the OCI spec; reads and writes files with `os.Root` (confined to the workspace directory; the `host` executor does not use `os.Root`, see below); runs the egress proxy. | yes |
 | `opensandbox` | `internal/workspace/osb` | Speaks HTTPS to an [OpenSandbox](02-Background#29-containers-containerd-and-opensandbox) server on the same host, through a TLS front, with mutual TLS. No SDK. | opt-in per fleet |
 
 Beside them: `internal/workspace/wsconfig` (loads and validates `workspace.yaml`),
@@ -309,7 +309,6 @@ Facts to remember about a workspace runner:
 
 ### Host mode: the M7 runner
 
-<!-- verify: component list below follows docs/M7.md section 5 and the notes in scratchpad m7-docs-notes.md; re-check package and file names (internal/workspace/{hostx,broker,sshagent,fsops}, internal/secrets, internal/runner/{creds,events,hostops}.go, internal/service/{credentials,jobs,fsdispatch,events}.go) at reconciliation. -->
 
 M7 adds a third executor, `host`, selected by `executor: host` in `workspace.yaml`
 ([chapter 1, 1.4a](01-What-Is-Mirafleet#14a-host-mode-remote-development-on-a-vm-m7)). Everything
@@ -365,7 +364,7 @@ Facts to remember about a host runner:
   the home directory. A second runner on the same VM is a second user (`qa`), enrolled separately.
 - **Config.** `workspace.yaml` takes `executor: host` plus an optional `host:` block (`root`, `cleanup.delete_after`,
   `job_max`, `corporate_ca_file`). A host runner takes no image, no resource limits and no egress
-  list: the VM and its firewall are the boundary. <!-- verify: exact keys of the host: block in internal/workspace/wsconfig/config.go (root, cleanup.delete_after, job_max, corporate_ca_file) -->
+  list: the VM and its firewall are the boundary.
 - **Directories.** Each session gets `<root>/sessions/<slug>` (mode `0700`; `<slug>` derives from
   the session id). A project may share a named directory instead: `workdir: NAME` in
   `.mirafleet.yaml` resolves to `<root>/work/<name>` (names match `^[a-z0-9][a-z0-9._-]{0,62}$`,
@@ -373,9 +372,12 @@ Facts to remember about a host runner:
   agent socket and broker session, but **keeps the directory**; reopening the same session
   reattaches. The runner labels workspaces `mirafleet.session` and `mirafleet.workdir`, so
   reattach is by session. A second open of a session that is still held is refused
-  (`ErrRefused`). <!-- verify: concurrent open of the same session refused (ErrRefused), host layout <root>/sessions/<slug> and <root>/work/<name>, labels, per notes (d652c77) -->
+  (`ErrRefused`). The directory is `<root>/sessions/<slug>`, or `<root>/work/<name>` for a shared workdir; the labels are
+  `mirafleet.session`, `mirafleet.workdir` and `mirafleet.credentials`. The credential scope of the
+  open is saved as `creds_scope` in the session state directory, so a re-adopted session gets the
+  same, never a wider, set.
 - **One operator at a time.** A host runner is held by the operator who has live workspaces on it.
-  Another operator's `workspace_open` gets `runner busy, in use by durga` and placement skips the
+  Another operator's `workspace_open` gets a `conflict` error, `busy: runner build-1 is in use by durga`, and placement skips the
   runner. The hold is released when the last live workspace ends. It is enforced inside the store's
   reserve transaction, with no extra table.
 - **Credentials are placed.** A fleet with credentials requested only places on a runner that holds
@@ -676,8 +678,9 @@ The boundaries, one by one:
    The line that matters is between that container and the runner host: a user namespace,
    no capabilities, a read-only root, a seccomp filter, cgroup limits and an empty network
    (or an allowlisting proxy). Chapter 5, [section 5.9](05-Security#59-the-workspace-container-boundary),
-   covers each defence. Nothing the container does is trusted: the runner reads its files only
-   through `os.Root` and re-checks every path.
+   covers each defence. Nothing the container does is trusted: on a container fleet the runner
+   reads its files only through `os.Root` and re-checks every path. (A host-mode workspace has no
+   container; its file tools are not confined, see chapter 5, section 5.14.)
 7. **Runner host to containerd.** A runner that serves workspaces must reach the containerd
    socket, and **access to that socket is equivalent to root on the host**. A workspace runner
    is therefore a root-equivalent process: run it on a dedicated machine or VM, in its own
@@ -704,7 +707,7 @@ allowlist permits. The runner-side guard bounds the damage but cannot remove it.
 |---|---|---|---|---|
 | **Central host key** (Ed25519 private) | `central init` (`keys.Generate`) | Central host | `<data>/host_ed25519`, mode `0600` | Nobody. Its *hash* is embedded in every join token and registration code so clients can pin central. |
 | Central host public key | `central init` | Central host | `<data>/host_ed25519.pub` (public) | Runners and operators store it in their `known_hosts` after join/login. |
-| **Runner private key** | `runner join` | The runner host | `<runner data>/runner_ed25519`, mode `0600` (default data dir `/var/lib/mirafleet/runner`) | Nobody. Central stores only the *public* key (`runners.pubkey`). |
+| **Runner private key** | `runner join` | The runner host | `<runner data>/runner_ed25519`, mode `0600` (data dir: root `/var/lib/mirafleet/runner`, other users `$XDG_CONFIG_HOME/mirafleet`; the packaged service passes `-data /var/lib/mirafleet/runner`) | Nobody. Central stores only the *public* key (`runners.pubkey`). |
 | Runner `known_hosts` | `runner join` | The runner host | `<runner data>/known_hosts`, mode `0600` | Pins central's host key. Written only after the pinned join succeeded. |
 | Runner `runner.yaml` | `runner join` (written last) | The runner host | `<runner data>/runner.yaml` | Central address, runner name, fleet. Its existence marks the directory as "joined". |
 | Runner `actions.yaml` | The runner's admin | The runner host | `/etc/mirafleet/actions.yaml` (default for `-actions`) | Nobody else. This is the allowlist. |
@@ -728,7 +731,7 @@ allowlist permits. The runner-side guard bounds the damage but cannot remove it.
 | Workspace directories | `workspace.Create` | The workspace runner | `<containerd.root>/<ws_id>`, default `/var/lib/mirafleet/ws`; root-owned `0700` | The files an agent wrote. Not secret by design: **never put credentials in a workspace**. |
 | **Secrets master key** (32 bytes) (M7) | `mirafleet central keygen` | Central host | `MIRAFLEET_SECRETS_KEY` in a `0600` environment file read by `central run` | Nobody. The database stores only a key-check value (an HMAC of a constant). If it is lost, every stored credential is lost. |
 | **Credential values** (M7) | `central credential set` or the GUI | Central, then runner memory | `credentials.ciphertext` in `mirafleet.db` (AES-256-GCM); on a host runner **in memory only**, never on disk, in env or in argv | The runner that holds the assignment. The agent can use them through the agent socket and the broker, never read them. |
-| Per-session CA, agent socket (M7) | The host runner, per session | The VM | CA key in runner memory only; `agent.sock` (`0600`) and the CA certificate `ca.pem` (public), in the session's private directory (`0700`) <!-- verify: exact location of the session state dir; docs/M7.md says $XDG_STATE_HOME/mirafleet/sessions/<sid>/, while the code (hostx.SessionDir, runner.SessionHooks) keeps agent.sock, ca.pem, ssh_config, out/ and jobs/ in the session directory the executor reports -->   | The agent's processes can connect to the socket and trust the CA; neither is a secret. |
+| Per-session CA, agent socket (M7) | The host runner, per session | The VM | CA key in runner memory only; `agent.sock` (`0600`) and the CA certificate `ca.pem` (public), in the session's private directory (`0700`: `<host root>/sessions/<slug>`, or the named workdir under `<host root>/work/`; it also holds `ssh_config`, `out/` and `jobs/`) | The agent's processes can connect to the socket and trust the CA; neither is a secret. |
 | Host runner state (M7) | `runner join` as the runner's user | The VM | `$XDG_CONFIG_HOME/mirafleet` (config, enrolment key), `$XDG_STATE_HOME/mirafleet` (sessions, job logs, outputs, local audit) | The enrolment key is readable by the same OS user (an accepted gap, [5.14](05-Security#514-host-mode-and-credentials-m7)). |
 | **The agent's AI API key** | The operator | The operator's laptop only | Environment of Claude Code | Never sent to central, never to a runner, never into a workspace. The env denylist (`*_API_KEY`, `ANTHROPIC_*`, ...) refuses to forward such names. |
 
@@ -868,8 +871,6 @@ operator laptop just runs `mirafleet mcp` when a harness starts it.*
 | runner, host mode (M7) | a user unit and a `mirafleet-runner@.service` template, one OS user per runner | not supported (needs a real OS user) | none |
 | `mirafleet mcp` | the binary is in the package too | the image is not used for this | Homebrew, `install.sh`, `install.ps1`, npm, archive, plugin marketplace |
 
-<!-- verify: host-mode units (M7) are decided in docs/M6.md section 2.5 but not yet packaged on this branch -->
-
 Four facts that connect back to the architecture:
 
 - **Packages never start anything and never create runner users.** An admin enables the unit
@@ -907,10 +908,9 @@ Without a rule, an old runner could meet a new central and fail in a confusing w
 through a request (a field it does not know, a method that moved). A refusal at connect time
 turns that into one clear sentence.
 
-<!-- verify: protover.Check exists and is tested, but it is not yet wired into the heartbeat, `hello`, audit (`runner.refused_version`) or runner backoff; that is late-lane step L2 in docs/M6.md section 2.2 -->
-Status: the rule and its tests exist; wiring it into the heartbeat (`proto`), the operator
-`hello` and the audit log arrives with the late lane of M6, after M7. Until then no connection is
-refused for its level.
+Status: the rule is wired. The runner heartbeat and the operator `hello` carry `proto`; central
+refuses a mismatch with the message, audits `runner.refused_version` for runners, and the runner
+backs off to its maximum interval.
 
 ## Planned parts (not in the code yet)
 

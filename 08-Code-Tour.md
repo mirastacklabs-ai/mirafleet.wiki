@@ -1,4 +1,4 @@
-> Generated from `docs/` at 824ce81. Edit the source in the repository, not this page.
+> Generated from `docs/` at 3eb3c11. Edit the source in the repository, not this page.
 
 # 8. Code tour
 
@@ -1481,14 +1481,12 @@ tool. The map of new directories:
 | `tools/relgen/` | A separate `package main` (stdlib only, never linked into `mirafleet`) that keeps release files in step with the tag and renders generated files. |
 | `scripts/release.sh`, `scripts/release/*` | The release test and build targets. Like `dev.sh`, every step runs in a digest-pinned container. |
 | `.goreleaser.yaml` | The build, archive, package, checksum, SBOM and signing recipe. |
-| `packaging/` | What goes inside the Linux packages: `systemd/` units, `env/` files, `scripts/` (maintainer scripts), `examples/`, `oci/Dockerfile`. |
+| `packaging/` | What goes inside the Linux packages: `systemd/` units (the system units, the `mirafleet-runner@.service` template for host mode, and `systemd/user/mirafleet-runner.service`), `env/` files, `scripts/` (maintainer scripts), `examples/` (`actions.yaml`, `workspace.yaml`, `workspace-host.yaml`), `oci/Dockerfile`. |
 | `deploy/compose/` | The Compose files (`central/`, `runner/`, `lab/`). |
 | `npm/` | Templates for the npm wrapper and platform packages. |
 | `scripts/install.sh`, `scripts/install.ps1` | The curl-style installers. |
 | `internal/protover/` | The protocol-level rule ([section 7.15](07-Protocols#715-protocol-levels-and-version-skew-m6)). |
 | `.github/workflows/` | `gate.yml` and `ci.yml` (checks), `orchestrator.yml` (Windows, macOS), `dco.yml`, `release.yml` (publishing). |
-
-<!-- verify: late-lane host-mode files (user unit, mirafleet-runner@.service, workspace-host.yaml) are M7's and absent on m6-now; add them to packaging/ rows once L3 lands -->
 
 ### `tools/relgen`
 
@@ -1640,10 +1638,14 @@ Two design rules are worth understanding:
 - **Close never deletes.** A developer expects `git status` to be the same tomorrow. Deleting is
   explicit (`delete: true`, `prune`, or the 30-day sweep).
 
-The file tools are rooted at the session directory (or the `workdir`) through `os.Root`
-(`fsops.Open`), so `..` and symlinks that leave the directory are refused by the kernel-checked
-resolver, not by string tests. Bash is not confined: it can reach whatever the user can.
-<!-- verify: docs/M7.md §3.7 says file tools reach everything the user can see (absolute paths); the code roots them at the session dir via os.Root. Confirm which is the decided behaviour -->
+The file tools are **not** confined (as built, `fsops/root.go`, `osRoot`: plain OS calls). They run
+as the runner's OS user, which is the boundary, as with local Claude Code. An absolute path works
+anywhere that user can read or write; a relative path resolves from the session directory (or the
+`workdir`, `fsops.Open`). Paths in results are shown relative inside that start directory and
+absolute outside it; Grep and Glob echo the path in the form the caller gave. Anything that is not
+a regular file (FIFO, device, socket) is refused before and after open, with `O_NONBLOCK`, so a
+planted FIFO cannot hang the runner. Bash is not confined either. `os.Root` is used only by the
+container executor (`ctrd/files_linux.go`).
 
 ### `internal/workspace/fsops`: the file tools as a pure library
 
@@ -1733,9 +1735,8 @@ The runner's own enrolment key must stay on disk so the runner can reconnect, an
 as the same user, so a determined agent could read that key, connect to central as this runner
 and receive its assigned secrets. M7 accepts this gap (a better answer needs a second user or a
 hardware key, which is enterprise scope) and records a `runner.replaced` audit row when a newer
-connection takes over, which the GUI flags. Root on the VM can read anything. See
-[chapter 5](05-Security).
-<!-- verify: runner.replaced audit row and GUI flag are described in M7.md §3.2; confirm the exact audit action name when S11 handlers land -->
+connection takes over (the GUI audit page shows it; there is no separate flag). Root on the VM can
+read anything. See [chapter 5](05-Security).
 
 ## 8.14 Follow one `bash` call (M7)
 

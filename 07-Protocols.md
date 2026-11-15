@@ -1,4 +1,4 @@
-> Generated from `docs/` at 824ce81. Edit the source in the repository, not this page.
+> Generated from `docs/` at 3eb3c11. Edit the source in the repository, not this page.
 
 # 7. Protocols
 
@@ -1597,23 +1597,30 @@ The level restarts at 1 with v1.0, so a bare comparison could mistake 0.1 for 1.
 first") and only then compares levels. A 1.x central therefore does not accept 0.x peers. This is
 a deliberate one-time break, to be called out in the 1.0 release notes.
 
-### Wiring: what is built and what is not
+### Wiring
 
-On this branch `internal/protover` exists with its table tests, but it is **not yet wired** into
-the SSH handshake (its package comment says so). The design (docs/M6.md section 2.2, step L2,
-after M7 lands) is:
+The rule is wired into the handshake (docs/M6.md section 2.2, step L2). Central compares plain
+levels (`Config.Proto`, default `protover.Current`); the peer's name is in the message, so the
+runner sees "runner `db-1` is protocol 4, ..." and "central is protocol 6, runner `db-1` is 7:
+upgrade central first".
 
-- **Runners:** the `heartbeat@mirafleet` payload gains a `proto` field (additive, so old
-  receivers ignore it). Central checks it on the first heartbeat. On a mismatch it sends a
-  `refused@mirafleet` message with the text above, writes an audit row `runner.refused_version`
-  and closes the connection. The runner logs the message and backs off to its **maximum**
-  reconnect interval, because a fast retry loop against a permanent refusal would hammer central.
-- **Operators:** `hello` carries `proto` in its params and its result. `internal/orch` turns a
-  refusal into a tool error with the same message, and `mcp login` prints it.
+- **Runners:** the `heartbeat@mirafleet` payload gains a `proto` field (`transport.Heartbeat.Proto`,
+  additive, so old receivers ignore it). Central checks it on the first heartbeat. On a mismatch it
+  sends a `refused@mirafleet` global request whose payload is the message text (the runner
+  acknowledges it), writes an audit row `runner.refused_version` (source `runner`, outcome
+  `denied`, the message in the row) and closes the connection. The runner logs "central refused
+  this runner: <message>" and backs off to its **maximum** reconnect interval (60 s by default,
+  with the usual jitter) and stays there, because a fast retry loop against a permanent refusal
+  would hammer central.
+- **Operators:** `hello` carries `proto` in its params and its result. A mismatch is an error
+  with code `unsupported_version` and the message above (the subject reads "orchestrator
+  `alice`"). `internal/orch` turns it into a tool error with the same message, and `mcp login`
+  says hello right after registering and prints it (the exit status is non-zero; the
+  registration itself stands).
 
-<!-- verify: L2 wiring (heartbeat proto, refused@mirafleet, audit action runner.refused_version, hello proto) is decided but not built on m6-now; check every name against internal/{api,transport,central,runner,orch} after L2 -->
-
-Until L2 lands, skew between builds is unchecked and the section 7.12 rules are all there is.
+A missing `proto` counts as level 0 and is refused too. Operator refusals are logged by central
+but not audited. The wiring compares levels, so the 0.x/1.x break above is not enforced by it yet;
+`CheckVersions` is for callers that hold both release versions.
 
 Where else does the version show up? The release build stamps the binary (`-X main.version=...`).
 `go install ...@v0.6.0` has no such stamp, so `cmd/mirafleet/version_buildinfo.go` reads the module
@@ -1632,9 +1639,8 @@ Everything below follows the rules of the rest of this chapter: strict v1 envelo
 keys, size limits, body frames for bytes. The new DTOs are in `internal/api/devws.go` and
 `internal/transport/devws.go`.
 
-> Status: the types and the MCP tools exist; central's dispatch for `workspace.fs`, `job_*`,
-> `output_read` and `credential.*` is the last piece being wired when this was written.
-<!-- verify: dispatch of workspace.fs / job_* / output_read / credential.* on central is landing in S17; re-check the method table and error codes against internal/central and internal/service -->
+> Status: built. The types, the MCP tools and central's dispatch for `workspace.fs`, `job_*`,
+> `output_read` (`internal/central/dispatch.go`) and the `credential.*` admin methods exist.
 
 ### The 24 tools
 
@@ -1689,7 +1695,6 @@ What is worth knowing:
 - **`read` returns images as MCP image content** (png, jpg, gif, webp, up to 5 MiB) and describes
   other binary files (size, type, SHA-256) instead of dumping them. Text is numbered; long lines
   are clipped; `.ipynb` is rendered as cells with outputs.
-  <!-- verify: exact image types and size limit; fsops read.go is the source of truth -->
 - **`grep` uses `rg` when it is on the runner's `PATH`, else a Go implementation** with the same
   options (RE2, so no look-around). The result shape is the same either way. Hidden files are
   searched; `.git` is never entered; `.gitignore`, `.ignore` and `.rgignore` are honoured.
@@ -1703,7 +1708,6 @@ What is worth knowing:
   `NotebookEdit` when `.mirafleet.yaml` says `remote: true`, with a reason naming the remote tool.
   The MCP server works without the hook; the hook only stops the model from picking the wrong tool
   ([chapter 11](11-Contributing#117-adding-a-harness-integration)).
-  <!-- verify: hook behaviour and wording; S15 owns integrations/claude-code -->
 - **Remote text is neutralised.** Every tool result and error passes `neutralize` in
   `internal/mcpserver/server.go`, which breaks harness control tags such as `<system-reminder>` so
   output from a remote file or command cannot pose as an instruction. `fsops` notices to the model
@@ -1759,11 +1763,9 @@ Other additive changes:
   four fields, no value) and `busy` (running background jobs; a workspace with one is "in use" and is
   not reaped as idle).
 - A host runner is held by one operator at a time: `workspace.open` by another operator is refused
-  with `conflict`, message `runner busy, in use by durga`, and placement skips held runners. The
+  with `conflict`, message `busy: runner build-1 is in use by durga`, and placement skips held runners. The
   hold ends when that operator's last live workspace there is closed, reaped, expired, killed or
   lost.
-  <!-- verify: error code is conflict in service/workspace_sched.go; M7.md wrote "busy:" -->
-
 ### Credentials on the wire
 
 Credentials are **admin only**: they exist on the local admin socket (and in the GUI), never on
@@ -1804,10 +1806,10 @@ floods, an `events.dropped` row records what was dropped.
 - `workspace_open` on a host fleet with a session that is already open elsewhere on the same runner
   is `ErrRefused` on the runner ("already open here"); two terminals cannot drive one directory.
 - File tools, jobs and credentials are for host fleets: M7 does not extend container mode.
-  <!-- verify: M7.md says the new tools return `unsupported` on container fleets; check the exact error code once S17 lands -->
+  On a container fleet they answer `bad_request` ("only host-mode fleets support this"), not
+  `unsupported`.
 - Foreground `bash` on a container fleet still works (it is `exec` with a shell), but there is no
   `ref` and no persisted cwd.
-  <!-- verify: behaviour of bash on container fleets -->
 - A job status `lost` means the runner could not find the job's process (for example after a VM reboot).
 
 Hosts, ports and tokens in this section are examples; no real secret appears anywhere in the

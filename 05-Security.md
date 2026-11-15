@@ -1,4 +1,4 @@
-> Generated from `docs/` at 824ce81. Edit the source in the repository, not this page.
+> Generated from `docs/` at 3eb3c11. Edit the source in the repository, not this page.
 
 # 5. Security
 
@@ -43,7 +43,7 @@ because workspace mode adds a second boundary on top of the first one rather tha
 The MCP server (M5) has [5.11](#511-prompt-injection-through-tool-output): the model is untrusted
 input, and tool output is data that may be hostile. The admin GUI (M4) has
 [5.12](#512-attacking-the-gui): a web page on a network port, attacked eight ways. Host mode and
-central-held credentials (M7, built on branch `m7-wave-a`) have
+central-held credentials (M7) have
 [5.14](#514-host-mode-and-credentials-m7).
 
 ## 5.1 Threat model in plain words
@@ -1346,7 +1346,7 @@ only to admins' networks. It does not change the firewall for you.
 
 ## 5.14 Host mode and credentials (M7)
 
-<!-- verify: section 5.14 is written from docs/M7.md (sections 3, 4, 4.6) and the decided-behaviour notes. Defences marked "built" were present in the m7-wave-a code when written (hostx harden_linux.go, sshagent, broker, secrets, fsops, MCP control-tag neutraliser); the enrolment-key mitigation (runner.replaced row + GUI flag) is built in internal/service/events.go; re-check every defence name and every claim in the attack table at reconciliation. -->
+<!-- verify: defence names exist in the merged code (hostx harden_linux.go, sshagent, broker, secrets, fsops, MCP control-tag neutraliser); attack-table rows 1, 2, 6, 8, 11 and 12 are not covered by the integration test and were not re-checked one by one; settle in the user smoke (S21) -->
 
 Host mode removes the container wall on purpose. The agent runs commands as a real OS user on a
 real VM, and some of those commands (`git push`) need secrets. So the question for this section is
@@ -1424,7 +1424,9 @@ carries its own password.
 
 **5.14.10 File tools are bounded.** `fsops` refuses FIFOs and devices (a planted FIFO would hang
 the runner), writes atomically, bounds `grep` (100,000 files, 256 MiB, 30 s), and never enters
-`.git`. The Mac-side `upload` and `download` are confined to the local project directory through
+`.git`. The VM-side file tools are not confined to the session directory (absolute paths work
+anywhere the runner's OS user can reach; the OS permissions and the VM are the boundary). The
+Mac-side `upload` and `download` are confined to the local project directory through
 `os.OpenRoot` and refuse `.git/`, `.claude/`, `.mirafleet.yaml`, `.env*`, `*.pem`, `*.key`, `id_*`,
 `.npmrc`, `.netrc`, with a 64 MiB limit.
 
@@ -1504,7 +1506,7 @@ Be honest about these.
    disk to reconnect. The agent, being the same user, can read it, connect to central *as that
    runner*, and receive that runner's assigned secrets. OSS accepts this (an enterprise edition can
    close it). The only mitigation: a new connection replaces the old one, which writes a
-   `runner.replaced` audit row, and the GUI flags the runner. It does not refuse, because that
+   `runner.replaced` audit row (shown on the GUI audit page). It does not refuse, because that
    would lock a legitimate runner out after a half-open connection. aarvee should watch for the row.
 4. **Use of a credential, beyond its purpose.** While a session is open, the agent can push to GitLab
    with the key's permissions and can use the token on every path. Limit this in GitLab: deploy keys
@@ -1521,7 +1523,11 @@ Be honest about these.
 10. **Container-mode comparison.** Host mode does not give you the namespaces, seccomp and cgroup limits
     of section 5.9. If you need them, use a container fleet (it has no credentials and no file tools in M7).
 
-<!-- verify: attack table rows 3, 4, 5 and 10: confirm against the integration test (m7_done_integration_linux_test.go) once it is complete: ssh-keygen -Y sign via the agent refused, unpinned host key refused, git credential fill and GIT_TRACE_CURL show nothing, FIFO refused. Row 9 (credential.* not on api@) per TestM7Done item 9. -->
+Test coverage of the table: rows 3, 4 and 5 are exercised end to end by `TestM7DoneIntegration`
+(`internal/central/m7_done_integration_linux_test.go`: `ssh-keygen -Y sign` through the agent
+refused, an unpinned SSH host key refused, `git credential fill` and `GIT_TRACE_CURL` show no
+secret); row 7 by its section 5 (isolation between runner users); row 9 by
+`internal/central/cred_handlers_test.go`; row 10 by `TestFIFORefused` in `internal/workspace/fsops`.
 
 ## Check your understanding
 
@@ -1652,7 +1658,7 @@ Be honest about these.
     signature. It also signs only user-auth requests for the credential's user.
 22. The runner has to keep its enrolment key on disk to reconnect, and the agent runs as the same
     user, so it can read the key, dial central as that runner, and receive its secrets. Accepted in
-    the open-source core; the visible traces are the `runner.replaced` audit row and the GUI flag.
+    the open-source core; the visible traces are the `runner.replaced` audit row (on the GUI audit page).
 23. The attacker must be root on the VM (or have a kernel exploit that makes them root). Host mode
     assumes a dedicated VM and does not defend against root. Container-mode fleets, and
     never putting production secrets on a shared VM, are the answer.

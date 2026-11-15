@@ -1,4 +1,4 @@
-> Generated from `docs/` at 824ce81. Edit the source in the repository, not this page.
+> Generated from `docs/` at 3eb3c11. Edit the source in the repository, not this page.
 
 # The mirafleet developer guide
 
@@ -19,8 +19,8 @@ tests, and make your first change without asking the authors.
 > also published on the project wiki (generated from `docs/`; edit the files here).
 > <!-- verify: add the wiki link once the wiki is published (docs/M6.md section 8, P7/P8) -->
 > M7 (**host mode**: remote development on a VM, central-held credentials, background jobs, full
-> output, Claude Code tool parity; see [../M7.md](https://github.com/mirastacklabs-ai/mirafleet/blob/main/docs/M7.md)) is built on branch `m7-wave-a`, with
-> the user smoke test still to run. <!-- verify: M7 status wording at merge time -->
+> output, Claude Code tool parity; see [../M7.md](https://github.com/mirastacklabs-ai/mirafleet/blob/main/docs/M7.md)) is built; the review is done,
+> hardening is in progress and the user smoke test is still to run.
 > Where a feature is planned, the guide says so and links the milestone in [../PLAN.md](https://github.com/mirastacklabs-ai/mirafleet/blob/main/docs/PLAN.md).
 >
 > **New in M7 (read these first if you work on host mode):** [1.4a](01-What-Is-Mirafleet#14a-host-mode-remote-development-on-a-vm-m7),
