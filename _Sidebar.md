@@ -1,5 +1,6 @@
 **[Home](Home)**
 
+- [mirafleet quickstart](Quickstart)
 - [The mirafleet developer guide](Guide)
 - [Glossary](Glossary)
 - [1. What is mirafleet?](01-What-Is-Mirafleet)
@@ -15,4 +16,4 @@
 - [11. Contributing](11-Contributing)
 - [12. Why mirafleet? A comparison with the alternatives](12-Why-Mirafleet)
 
-_Generated from `docs/` at 85f7c5a; edit there._
+_Generated from `docs/` at 267d7fd; edit there._

@@ -1,4 +1,4 @@
-> Generated from `docs/` at 85f7c5a. Edit the source in the repository, not this page.
+> Generated from `docs/` at 267d7fd. Edit the source in the repository, not this page.
 
 # 12. Why mirafleet? A comparison with the alternatives
 

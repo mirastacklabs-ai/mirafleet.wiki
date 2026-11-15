@@ -1,9 +1,10 @@
-> Generated from `docs/` at 85f7c5a. Edit the source in the repository, not this page.
+> Generated from `docs/` at 267d7fd. Edit the source in the repository, not this page.
 
 # mirafleet
 
 Claude Code orchestrates fleets of servers through a central server.
 
+- [mirafleet quickstart](Quickstart)
 - [The mirafleet developer guide](Guide)
 - [Glossary](Glossary)
 - [1. What is mirafleet?](01-What-Is-Mirafleet)
