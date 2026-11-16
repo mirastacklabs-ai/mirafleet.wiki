@@ -1,4 +1,4 @@
-> Generated from `docs/` at cded12f. Edit the source in the repository, not this page.
+> Generated from `docs/` at 218a550. Edit the source in the repository, not this page.
 
 # mirafleet quickstart
 
@@ -378,7 +378,7 @@ output.
 
 ### Connect your agent
 
-**Claude Code** (plugin, needs the binary on `PATH`):
+**Claude Code** (plugin, needs Node.js 18+ and the binary on `PATH`):
 
 ```text
 /plugin marketplace add mirastacklabs-ai/mirafleet

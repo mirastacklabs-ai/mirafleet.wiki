@@ -1,4 +1,4 @@
-> Generated from `docs/` at cded12f. Edit the source in the repository, not this page.
+> Generated from `docs/` at 218a550. Edit the source in the repository, not this page.
 
 # 7. Protocols
 
@@ -1255,8 +1255,13 @@ What the server implements, in `internal/mcpserver/server.go`:
   `notifications/progress` every 15 s while the call runs and none after the answer. Output is
   still buffered: you get it all at the end.
 - **Shutdown.** stdin EOF, `SIGTERM` or `SIGHUP` (on Windows: an interrupt) stops the server with
-  exit code 0 within 5 s. It cancels in-flight calls and closes the SSH connections. It never
-  closes workspaces; see [chapter 4](04-Flows) for idle-on-exit and the reaper.
+  exit code 0. It cancels in-flight tool calls and closes the SSH connections (bounded to 5 s).
+  It never closes workspaces; see [chapter 4](04-Flows) for idle-on-exit and the reaper. One
+  detail on stdin EOF: for at most 2 s the server first lets the quick calls it has already read
+  (`initialize`, `tools/list`, `ping`) be answered, so a client that pipes its requests and
+  closes stdin still gets those replies. It never waits for a `tools/call`. The worst case
+  after stdin EOF is therefore 2 s + 5 s = 7 s. If the client closes our stdout, the failed
+  write (EPIPE; SIGPIPE does not kill the process) ends the server cleanly with exit code 0.
 
 ### The nine tools
 

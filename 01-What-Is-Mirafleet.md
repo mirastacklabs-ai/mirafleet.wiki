@@ -1,4 +1,4 @@
-> Generated from `docs/` at cded12f. Edit the source in the repository, not this page.
+> Generated from `docs/` at 218a550. Edit the source in the repository, not this page.
 
 # 1. What is mirafleet?
 
