@@ -1,4 +1,4 @@
-> Generated from `docs/` at 218a550. Edit the source in the repository, not this page.
+> Generated from `docs/` at 03a5594. Edit the source in the repository, not this page.
 
 # 10. Operations
 
@@ -30,10 +30,9 @@ to write `actions.yaml`, and a table of error messages with fixes.
   GUI, Compose, verifying checksums, signatures and provenance, upgrade order, the automatic
   backup, rollback, and install troubleshooting ([section 10.12](#1012-install-upgrade-and-verify-by-channel-m6)).
 
-> **Status:** M1 to M5 and M7 (host mode) are built; M6 (release, `v0.6.0`) is done. Sections 10.2 to 10.11 and 10.13 run the
+> **Status:** everything is released as `v0.6.1`. Sections 10.2 to 10.11 and 10.13 run the
 > binary by hand, which still works; packages, systemd units, the image and Compose are in
-> [section 10.12](#1012-install-upgrade-and-verify-by-channel-m6) and the M6 plan
-> ([PLAN.md](https://github.com/mirastacklabs-ai/mirafleet/blob/main/docs/PLAN.md)).
+> [section 10.12](#1012-install-upgrade-and-verify-by-channel-m6).
 > `mirafleet mcp` (no arguments) is the MCP server that Claude Code and other agents talk to;
 > `mirafleet mcp login`, `context` and `api` are the human operator tools. Where the guide shows
 > something planned, it says so.
@@ -469,7 +468,7 @@ Durations are whole seconds or more (`90s`, `2m`, `24h`). Sizes use `MiB`, `GiB`
 |---|---|---|
 | `mcp login ADDR` | `-name NAME` (required), `-code -` (required, reads stdin) | Generate a key (first time), register with central, pin its host key, save a context. |
 | `mcp api METHOD [JSON]` | `-in FILE\|-` (body for `workspace.write_file`, or stdin of `workspace.exec`; `-` reads stdin), `-out FILE` (where the body of `workspace.read_file` goes) | Call one operator method on the current context and print the JSON result. `JSON` is the params object. With `-in`, `length` and `sha256` are filled in for `write_file` when absent, and `stdin: true` is set for `exec`. With `-out`, the file is written 0600 and atomically. Bodies are at most 1 MiB; bigger files go in chunks with `offset`. |
-| `mcp` or `mcp serve` | `-context NAME` (use this context), `-fleet NAME` (default fleet), `-session ID` (fixed session id), `-project-dir DIR` (where `.mirafleet.yaml` is looked up; default the working directory) | **Run the MCP server on stdin and stdout.** Normally started by a harness, not by you. On a terminal it prints a hint to stderr and waits. Exits 0 on stdin EOF, `SIGTERM` or `SIGHUP` within 5 s; exits 1 on a malformed protocol line. |
+| `mcp` or `mcp serve` | `-context NAME` (use this context), `-fleet NAME` (default fleet), `-session ID` (fixed session id), `-project-dir DIR` (where `.mirafleet.yaml` is looked up; default the working directory; a value that is not an existing directory, or still contains `${` or `$(`, stops the server at start with an error; so does an empty value, and so does a real directory whose name contains `${` or `$(`) | **Run the MCP server on stdin and stdout.** Normally started by a harness, not by you. On a terminal it prints a hint to stderr and waits. Exits 0 on stdin EOF, `SIGTERM` or `SIGHUP` within 5 s; exits 1 on a malformed protocol line. |
 | `mcp context list` | | List contexts: `* NAME  ADDR  default_fleet=...` (the `*` marks the current one). Prints names and addresses only. |
 | `mcp context use NAME` | | Make NAME the current context. |
 | `mcp context remove NAME` | | Forget a context (it does not unpin its `known_hosts` line or revoke anything on central). |
@@ -1800,7 +1799,7 @@ leave it out the hints say `CENTRAL:2222` and you replace it by hand.
 
 ## 10.12 Install, upgrade and verify by channel (M6)
 
-Until now this chapter ran the binary by hand. M6 adds real install channels. This section
+The sections above run the binary by hand. The release provides real install channels. This section
 explains the choices and the failure modes; the copy-and-paste steps are in
 [QUICKSTART.md](Quickstart), which this section does not repeat. The maintainers' side
 (how a release is made) is [RELEASING.md](https://github.com/mirastacklabs-ai/mirafleet/blob/main/docs/RELEASING.md) and [chapter 11.9](11-Contributing#119-releasing-the-dco-and-new-package-formats-m6).
@@ -1980,7 +1979,7 @@ This is the operator's manual for the M7 feature: a **host-mode runner** on a pl
 **credentials** (an SSH deploy key, a GitLab token, a registry login) stored on central. The
 developer's Claude Code runs on a Mac; every tool call and every repository file lives on the VM;
 the secrets live on central and in the runner's memory, never in front of the agent. Design:
-[docs/M7.md](https://github.com/mirastacklabs-ai/mirafleet/blob/main/docs/M7.md). Terms: [glossary](Glossary).
+[ARCHITECTURE.md](https://github.com/mirastacklabs-ai/mirafleet/blob/main/docs/ARCHITECTURE.md#host-mode-m7). Terms: [glossary](Glossary).
 
 ### 10.13.1 What you are setting up
 
