@@ -1,4 +1,4 @@
-> Generated from `docs/` at 03a5594. Edit the source in the repository, not this page.
+> Generated from `docs/` at 24b3601. Edit the source in the repository, not this page.
 
 # The mirafleet developer guide
 
